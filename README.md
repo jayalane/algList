@@ -17,13 +17,15 @@ For each height H, the program:
 ## Usage
 
 ```
-go run main.go -height=10 -output=results.csv -workers=4
+go run main.go -height=10 -output=results.csv -workers=4 -imgdir=cdf_images
 ```
 
 Where:
 - `-height` specifies the maximum height to calculate (default is 10)
 - `-output` specifies a file to save the results (optional, CSV format)
 - `-workers` specifies the number of worker goroutines (default is number of CPU cores)
+- `-imgdir` specifies the directory for CDF images (default is "cdf_images")
+- `-skip-cdf` can be used to skip CDF image generation
 
 ## Example
 
