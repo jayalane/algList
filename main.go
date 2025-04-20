@@ -7,6 +7,9 @@ import (
 	"math"
 	"math/big"
 	"os"
+	"runtime"
+	"sort"
+	"sync"
 	"time"
 )
 
@@ -18,10 +21,19 @@ const (
 	four          = 4
 	two           = 2
 	defaultHeight = 10
+	defaultWorkers = 0 // 0 means use number of available CPUs
 )
 
 // ErrComplexRoots is returned when the quadratic has complex roots.
 var ErrComplexRoots = errors.New("complex roots not included in calculation")
+
+// HeightResult stores the calculation result for a specific height.
+type HeightResult struct {
+	Height  int
+	Sum     *big.Float
+	Count   int
+	Average float64
+}
 
 // calculateRoots computes the roots of a quadratic equation ax^2 + bx + c = 0.
 func calculateRoots(a, b, c int64) ([]*big.Float, error) {
@@ -82,7 +94,7 @@ func distanceToNearestInteger(x *big.Float) *big.Float {
 }
 
 // processHeight calculates the sum of distances for a specific height.
-func processHeight(height int) (*big.Float, int) {
+func processHeight(height int) HeightResult {
 	sum := new(big.Float).SetPrec(precision).SetInt64(0)
 	count := 0
 
@@ -112,7 +124,28 @@ func processHeight(height int) (*big.Float, int) {
 		}
 	}
 
-	return sum, count
+	// Calculate average
+	sumFloat, _ := sum.Float64()
+	average := 0.0
+	if count > 0 {
+		average = sumFloat / float64(count)
+	}
+
+	return HeightResult{
+		Height:  height,
+		Sum:     sum,
+		Count:   count,
+		Average: average,
+	}
+}
+
+// worker processes heights from the jobs channel and sends results to the results channel.
+func worker(jobs <-chan int, results chan<- HeightResult, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for height := range jobs {
+		result := processHeight(height)
+		results <- result
+	}
 }
 
 // createOutputFile creates a file for storing results.
@@ -137,12 +170,19 @@ func main() {
 	// Parse command line arguments
 	maxHeight := flag.Int("height", defaultHeight, "Maximum height to calculate")
 	outputFile := flag.String("output", "", "Output file for results (default is stdout only)")
+	numWorkers := flag.Int("workers", defaultWorkers, "Number of worker goroutines (default: number of CPU cores)")
 	flag.Parse()
 
 	// Validate input
 	if *maxHeight < 1 {
 		fmt.Println("Height must be at least 1")
 		os.Exit(1)
+	}
+
+	// Determine number of workers
+	workers := *numWorkers
+	if workers <= 0 {
+		workers = runtime.NumCPU()
 	}
 
 	// Setup output file if specified
@@ -157,23 +197,65 @@ func main() {
 		defer f.Close()
 	}
 
-	fmt.Printf("Calculating sums for heights 1 to %d\n", *maxHeight)
+	fmt.Printf("Calculating sums for heights 1 to %d using %d workers\n", *maxHeight, workers)
+	startTime := time.Now()
 
-	// Process each height
-	for height := 1; height <= *maxHeight; height++ {
-		sum, count := processHeight(height)
+	// Create job and result channels
+	jobs := make(chan int, *maxHeight)
+	results := make(chan HeightResult, *maxHeight)
 
-		// Convert sum to float64 for display
-		sumFloat, _ := sum.Float64()
-		average := sumFloat / float64(count)
+	// Start worker pool
+	var wg sync.WaitGroup
+	for w := 1; w <= workers; w++ {
+		wg.Add(1)
+		go worker(jobs, results, &wg)
+	}
+
+	// Send jobs to worker pool
+	go func() {
+		for height := 1; height <= *maxHeight; height++ {
+			jobs <- height
+		}
+		close(jobs)
+	}()
+
+	// Wait for all results to come in
+	resultList := make([]HeightResult, 0, *maxHeight)
+	for i := 0; i < *maxHeight; i++ {
+		result := <-results
+		resultList = append(resultList, result)
+		
+		// Display progress every 5 heights or for the first few
+		if i < 5 || i%5 == 0 {
+			fmt.Printf("Progress: %d/%d heights processed\n", i+1, *maxHeight)
+		}
+	}
+
+	// Wait for all workers to finish
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Sort results by height for consistent output
+	sort.Slice(resultList, func(i, j int) bool {
+		return resultList[i].Height < resultList[j].Height
+	})
+
+	// Display results and write to file
+	for _, result := range resultList {
+		sumFloat, _ := result.Sum.Float64()
 
 		// Display results
 		fmt.Printf("Height %d: Sum = %.6f, Count = %d, Average = %.6f\n",
-			height, sumFloat, count, average)
+			result.Height, sumFloat, result.Count, result.Average)
 
 		// Write to file if specified
 		if f != nil {
-			fmt.Fprintf(f, "%d,%.15f,%d,%.15f\n", height, sumFloat, count, average)
+			fmt.Fprintf(f, "%d,%.15f,%d,%.15f\n", result.Height, sumFloat, result.Count, result.Average)
 		}
 	}
+
+	elapsedTime := time.Since(startTime)
+	fmt.Printf("\nTotal calculation time: %s\n", elapsedTime)
 }
