@@ -27,24 +27,26 @@ const (
 	two            = 2
 	defaultHeight  = 10
 	defaultWorkers = 0 // 0 means use number of available CPUs
-	
+
 	// Image generation constants
 	imageWidth     = 800
 	imageHeight    = 400
-	padding        = 20
+	padding        = 50
 	axisThickness  = 2
 	pointRadius    = 2
-	plotLineWidth  = 1
-	
+	plotLineWidth  = 2
+
 	// Default output directory for CDF images
-	defaultImgDir  = "cdf_images"
+	defaultImgDir = "cdf_images"
 )
 
 // Define colors (cannot be constants)
 var (
-	bgColor   = color.RGBA{255, 255, 255, 255} // White
-	axisColor = color.RGBA{0, 0, 0, 255}       // Black
-	plotColor = color.RGBA{0, 0, 255, 255}     // Blue
+	bgColor    = color.RGBA{255, 255, 255, 255} // White
+	axisColor  = color.RGBA{0, 0, 0, 255}       // Black
+	plotColor  = color.RGBA{0, 0, 255, 255}     // Blue
+	plot2Color = color.RGBA{255, 0, 0, 255}     // Red
+	gridColor  = color.RGBA{200, 200, 200, 255} // Light Gray
 )
 
 // ErrComplexRoots is returned when the quadratic has complex roots.
@@ -52,12 +54,12 @@ var ErrComplexRoots = errors.New("complex roots not included in calculation")
 
 // HeightResult stores the calculation result for a specific height.
 type HeightResult struct {
-	Height     int
-	Sum        *big.Float
-	Count      int
-	Average    float64
-	Distances  []float64 // List of all distances for CDF generation
-	ImgPath    string    // Path to the generated CDF image
+	Height    int
+	Sum       *big.Float
+	Count     int
+	Average   float64
+	Distances []float64 // List of all distances for CDF generation
+	ImgPath   string    // Path to the generated CDF image
 }
 
 // calculateRoots computes the roots of a quadratic equation ax^2 + bx + c = 0.
@@ -122,7 +124,7 @@ func distanceToNearestInteger(x *big.Float) *big.Float {
 func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
 	sum := new(big.Float).SetPrec(precision).SetInt64(0)
 	count := 0
-	
+
 	// Store all distances for CDF generation
 	var distances []float64
 	if generateCDF {
@@ -154,7 +156,7 @@ func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
 					dist := distanceToNearestInteger(root)
 					sum.Add(sum, dist)
 					count++
-					
+
 					if generateCDF {
 						// Store distance for CDF
 						distFloat, _ := dist.Float64()
@@ -171,15 +173,15 @@ func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
 	if count > 0 {
 		average = sumFloat / float64(count)
 	}
-	
+
 	result := HeightResult{
-		Height:     height,
-		Sum:        sum,
-		Count:      count,
-		Average:    average,
-		Distances:  distances,
+		Height:    height,
+		Sum:       sum,
+		Count:     count,
+		Average:   average,
+		Distances: distances,
 	}
-	
+
 	// Generate CDF image if requested
 	if generateCDF && len(distances) > 0 {
 		imgPath, err := generateCDFImage(height, distances, imgDir)
@@ -191,6 +193,184 @@ func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
 	}
 
 	return result
+}
+
+// drawLine draws a line on an image
+func drawLine(img *image.RGBA, x0, y0, x1, y1 int, col color.RGBA) {
+	dx := abs(x1 - x0)
+	dy := abs(y1 - y0)
+	
+	var sx, sy int
+	if x0 < x1 {
+		sx = 1
+	} else {
+		sx = -1
+	}
+	
+	if y0 < y1 {
+		sy = 1
+	} else {
+		sy = -1
+	}
+	
+	err := dx - dy
+	
+	for {
+		img.Set(x0, y0, col)
+		
+		if x0 == x1 && y0 == y1 {
+			break
+		}
+		
+		e2 := 2 * err
+		if e2 > -dy {
+			err -= dy
+			x0 += sx
+		}
+		
+		if e2 < dx {
+			err += dx
+			y0 += sy
+		}
+	}
+}
+
+// abs returns the absolute value of x
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// mapToScreen converts a data point to screen coordinates
+func mapToScreen(x, y, minX, maxX, minY, maxY float64, plotX, plotY, plotWidth, plotHeight int) (int, int) {
+	screenX := plotX + int((x-minX)/(maxX-minX)*float64(plotWidth))
+	screenY := plotY + plotHeight - int((y-minY)/(maxY-minY)*float64(plotHeight))
+	return screenX, screenY
+}
+
+// generateCDFImage creates a PNG image showing the CDF of the distances.
+// Returns the path to the generated image.
+func generateCDFImage(height int, distances []float64, outputDir string) (string, error) {
+	// Create output directory if it doesn't exist
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create output directory: %w", err)
+	}
+
+	// Sort distances for CDF
+	sort.Float64s(distances)
+
+	// Create a new RGBA image
+	img := image.NewRGBA(image.Rect(0, 0, imageWidth, imageHeight))
+	
+	// Fill with white background
+	draw.Draw(img, img.Bounds(), image.NewUniform(bgColor), image.Point{}, draw.Src)
+
+	// Plot area
+	plotX := padding
+	plotY := padding
+	plotWidth := imageWidth - 2*padding
+	plotHeight := imageHeight - 2*padding
+
+	// Draw title (at the top)
+	title := fmt.Sprintf("Algebraic Quadratics - Height %d (Count: %d)", height, len(distances))
+	drawText(img, title, imageWidth/2, padding/2, axisColor)
+
+	// Draw distribution (histogram)
+	numBins := 50
+	bins := make([]int, numBins)
+	maxBin := 0
+
+	for _, dist := range distances {
+		binIdx := int(dist / 0.5 * float64(numBins))
+		if binIdx >= numBins {
+			binIdx = numBins - 1
+		}
+		bins[binIdx]++
+		if bins[binIdx] > maxBin {
+			maxBin = bins[binIdx]
+		}
+	}
+
+	// Draw axes
+	drawLine(img, plotX, plotY+plotHeight, plotX+plotWidth, plotY+plotHeight, axisColor)  // X-axis
+	drawLine(img, plotX, plotY, plotX, plotY+plotHeight, axisColor)  // Y-axis
+
+	// X-axis label
+	drawText(img, "Distance to Nearest Integer", plotX+plotWidth/2, plotY+plotHeight+30, axisColor)
+	drawText(img, "0.0", plotX, plotY+plotHeight+15, axisColor)
+	drawText(img, "0.5", plotX+plotWidth, plotY+plotHeight+15, axisColor)
+
+	// Y-axis label
+	drawText(img, "Cumulative Probability", plotX-35, plotY+plotHeight/2, axisColor)
+	drawText(img, "0.0", plotX-20, plotY+plotHeight, axisColor)
+	drawText(img, "1.0", plotX-20, plotY, axisColor)
+
+	// Draw CDF line
+	lastX, lastY := 0, 0
+	for i := 0; i < len(distances); i++ {
+		x, y := mapToScreen(
+			distances[i], float64(i)/float64(len(distances)-1),
+			0, 0.5, 0, 1,
+			plotX, plotY, plotWidth, plotHeight,
+		)
+		
+		if i > 0 {
+			drawLine(img, lastX, lastY, x, y, plotColor)
+		}
+		
+		lastX, lastY = x, y
+	}
+
+	// Draw average line
+	var sum float64
+	for _, d := range distances {
+		sum += d
+	}
+	avgDist := sum / float64(len(distances))
+	
+	avgX, _ := mapToScreen(
+		avgDist, 0,
+		0, 0.5, 0, 1,
+		plotX, plotY, plotWidth, plotHeight,
+	)
+	
+	drawLine(img, avgX, plotY, avgX, plotY+plotHeight, plot2Color)
+	drawText(img, fmt.Sprintf("Avg: %.6f", avgDist), avgX+5, plotY+20, plot2Color)
+
+	// Create the output file
+	imgPath := filepath.Join(outputDir, fmt.Sprintf("cdf_height_%d.png", height))
+	outFile, err := os.Create(imgPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to create image file: %w", err)
+	}
+	defer outFile.Close()
+
+	// Write the image
+	if err := png.Encode(outFile, img); err != nil {
+		return "", fmt.Errorf("failed to encode PNG: %w", err)
+	}
+
+	return imgPath, nil
+}
+
+// drawText draws text on an image (simple implementation)
+func drawText(img *image.RGBA, text string, x, y int, col color.RGBA) {
+	// This is a simple implementation that just draws the basic
+	// outline of the text using points. In a real application,
+	// you would want to use a font rendering library.
+	for i, char := range text {
+		drawChar(img, char, x+i*7, y, col)
+	}
+}
+
+// drawChar draws a single character (very basic implementation)
+func drawChar(img *image.RGBA, char rune, x, y int, col color.RGBA) {
+	// This is a very basic implementation that just draws a pixel
+	// for each character. In a real application, you would want to
+	// use a proper font rendering library.
+	img.Set(x, y, col)
 }
 
 // worker processes heights from the jobs channel and sends results to the results channel.
@@ -218,170 +398,6 @@ func createOutputFile(path string, maxHeight int) (*os.File, error) {
 	fmt.Fprintf(f, "# Height,Sum,Count,Average,CDFImagePath\n")
 
 	return f, nil
-}
-
-// generateCDFImage creates a PNG image showing the CDF of the distances.
-// Returns the path to the generated image.
-func generateCDFImage(height int, distances []float64, outputDir string) (string, error) {
-	// Create output directory if it doesn't exist
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		return "", fmt.Errorf("failed to create output directory: %w", err)
-	}
-
-	// Sort distances for CDF
-	sort.Float64s(distances)
-
-	// Create a new RGBA image
-	img := image.NewRGBA(image.Rect(0, 0, imageWidth, imageHeight))
-	
-	// Fill the image with background color
-	draw.Draw(img, img.Bounds(), &image.Uniform{bgColor}, image.Point{}, draw.Src)
-
-	// Get the maximum distance (should be less than or equal to 0.5)
-	maxDistance := 0.5
-	
-	// Draw axes
-	drawAxes(img, maxDistance)
-	
-	// Draw CDF
-	drawCDF(img, distances, maxDistance)
-	
-	// Create the output file
-	imgPath := filepath.Join(outputDir, fmt.Sprintf("cdf_height_%d.png", height))
-	outFile, err := os.Create(imgPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to create image file: %w", err)
-	}
-	defer outFile.Close()
-
-	// Write the image
-	if err := png.Encode(outFile, img); err != nil {
-		return "", fmt.Errorf("failed to encode PNG: %w", err)
-	}
-
-	return imgPath, nil
-}
-
-// drawAxes draws X and Y axes on the image
-func drawAxes(img *image.RGBA, maxDistance float64) {
-	bounds := img.Bounds()
-	width := bounds.Dx()
-	height := bounds.Dy()
-	
-	// Draw X-axis (horizontal)
-	for x := padding; x < width-padding; x++ {
-		for y := height - padding - axisThickness/2; y < height-padding+axisThickness/2; y++ {
-			img.Set(x, y, axisColor)
-		}
-	}
-	
-	// Draw Y-axis (vertical)
-	for y := padding; y < height-padding; y++ {
-		for x := padding - axisThickness/2; x < padding+axisThickness/2; x++ {
-			img.Set(x, y, axisColor)
-		}
-	}
-	
-	// Draw tick marks and labels (omitted for simplicity)
-}
-
-// drawCDF draws the cumulative distribution function
-func drawCDF(img *image.RGBA, distances []float64, maxDistance float64) {
-	if len(distances) == 0 {
-		return
-	}
-	
-	bounds := img.Bounds()
-	width := bounds.Dx()
-	height := bounds.Dy()
-	
-	// Calculate plot area dimensions
-	plotWidth := width - 2*padding
-	plotHeight := height - 2*padding
-	
-	// Start at (0,0) in plot coordinates
-	lastX := padding
-	lastY := height - padding
-	
-	// Draw CDF line
-	for i, y := range linspace(0, 1, 1000) {
-		// Find the corresponding x value in the CDF
-		idx := int(float64(len(distances)) * y)
-		if idx >= len(distances) {
-			idx = len(distances) - 1
-		}
-		
-		x := padding + int(float64(plotWidth)*(distances[idx]/maxDistance))
-		y := height - padding - int(float64(plotHeight)*y)
-		
-		// Draw line from last point to current point
-		if i > 0 {
-			drawLine(img, lastX, lastY, x, y, plotColor)
-		}
-		
-		lastX = x
-		lastY = y
-	}
-}
-
-// linspace generates num evenly spaced points from start to end
-func linspace(start, end float64, num int) []float64 {
-	result := make([]float64, num)
-	step := (end - start) / float64(num-1)
-	
-	for i := 0; i < num; i++ {
-		result[i] = start + float64(i)*step
-	}
-	
-	return result
-}
-
-// drawLine draws a line from (x1,y1) to (x2,y2)
-func drawLine(img *image.RGBA, x1, y1, x2, y2 int, c color.RGBA) {
-	dx := abs(x2 - x1)
-	dy := abs(y2 - y1)
-	
-	var sx, sy int
-	if x1 < x2 {
-		sx = 1
-	} else {
-		sx = -1
-	}
-	
-	if y1 < y2 {
-		sy = 1
-	} else {
-		sy = -1
-	}
-	
-	err := dx - dy
-	
-	for {
-		img.Set(x1, y1, c)
-		
-		if x1 == x2 && y1 == y2 {
-			break
-		}
-		
-		e2 := 2 * err
-		if e2 > -dy {
-			err -= dy
-			x1 += sx
-		}
-		
-		if e2 < dx {
-			err += dx
-			y1 += sy
-		}
-	}
-}
-
-// abs returns the absolute value of x
-func abs(x int) int {
-	if x < 0 {
-		return -x
-	}
-	return x
 }
 
 func main() {
@@ -455,7 +471,7 @@ func main() {
 	for i := 0; i < *maxHeight; i++ {
 		result := <-results
 		resultList = append(resultList, result)
-		
+
 		// Display progress every 5 heights or for the first few
 		if i < 5 || i%5 == 0 {
 			fmt.Printf("Progress: %d/%d heights processed\n", i+1, *maxHeight)
@@ -478,9 +494,9 @@ func main() {
 		sumFloat, _ := result.Sum.Float64()
 
 		// Display results
-		fmt.Printf("Height %d: Sum = %.6f, Count = %d, Average = %.6f", 
+		fmt.Printf("Height %d: Sum = %.6f, Count = %d, Average = %.6f",
 			result.Height, sumFloat, result.Count, result.Average)
-		
+
 		if !*skipCDF && result.ImgPath != "" {
 			fmt.Printf(", CDF: %s", result.ImgPath)
 		}
@@ -492,7 +508,7 @@ func main() {
 			if imgPath == "" {
 				imgPath = "N/A"
 			}
-			fmt.Fprintf(f, "%d,%.15f,%d,%.15f,%s\n", 
+			fmt.Fprintf(f, "%d,%.15f,%d,%.15f,%s\n",
 				result.Height, sumFloat, result.Count, result.Average, imgPath)
 		}
 	}
