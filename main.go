@@ -29,12 +29,12 @@ const (
 	defaultWorkers = 0 // 0 means use number of available CPUs
 
 	// Image generation constants
-	imageWidth     = 800
-	imageHeight    = 400
-	padding        = 50
-	axisThickness  = 2
-	pointRadius    = 2
-	plotLineWidth  = 2
+	imageWidth    = 800
+	imageHeight   = 400
+	padding       = 50
+	axisThickness = 2
+	pointRadius   = 2
+	plotLineWidth = 2
 
 	// Default output directory for PDF images
 	defaultImgDir = "pdf_images"
@@ -54,13 +54,36 @@ var ErrComplexRoots = errors.New("complex roots not included in calculation")
 
 // HeightResult stores the calculation result for a specific height.
 type HeightResult struct {
-	Height     int
-	Sum        *big.Float
-	Count      int
-	Average    float64
-	Distances  []float64 // List of all distances for PDF generation
-	Values     []float64 // List of all algebraic values (roots)
-	ImgPath    string    // Path to the generated PDF image
+	Height            int
+	Sum               *big.Float
+	Count             int
+	Average           float64
+	Distances         []float64  // List of all distances for PDF generation
+	Values            []float64  // List of all algebraic values (roots)
+	ImgPath           string     // Path to the generated PDF image
+	DegreeType        string     // "rational" or "quadratic"
+	RationalSum       *big.Float // Sum for rational numbers
+	RationalCount     int        // Count for rational numbers
+	RationalAverage   float64    // Average for rational numbers
+	RationalDistances []float64  // List of all distances for rational PDF generation
+	RationalValues    []float64  // List of all rational values
+	RationalImgPath   string     // Path to the generated rational PDF image
+}
+
+// calculateRationalRoot computes the root of a linear equation px + q = 0.
+func calculateRationalRoot(p, q int64) *big.Float {
+	// For px + q = 0, the root is -q/p
+	// Convert inputs to big.Float for 128-bit precision
+	pf := new(big.Float).SetPrec(precision).SetInt64(p)
+	qf := new(big.Float).SetPrec(precision).SetInt64(q)
+
+	// Calculate -q
+	negQ := new(big.Float).Neg(qf)
+
+	// Calculate -q/p
+	root := new(big.Float).Quo(negQ, pf)
+
+	return root
 }
 
 // calculateRoots computes the roots of a quadratic equation ax^2 + bx + c = 0.
@@ -121,14 +144,73 @@ func distanceToNearestInteger(x *big.Float) *big.Float {
 	return diff
 }
 
-// processHeight calculates the sum of distances for a specific height.
-func processHeight(height int, imgDir string, generatePDF bool) HeightResult {
-	sum := new(big.Float).SetPrec(precision).SetInt64(0)
-	count := 0
+// processRationalHeight calculates the sum of distances for rational numbers at a specific height.
+func processRationalHeight(height int, imgDir string, generatePDF bool) (sum *big.Float, count int, distances, values []float64, imgPath string) {
+	sum = new(big.Float).SetPrec(precision).SetInt64(0)
+	count = 0
 
 	// Store all distances and values for PDF generation
-	var distances []float64
-	var values []float64
+	if generatePDF {
+		// Pre-allocate the slice with an estimated capacity
+		// Rough estimate: for height h, we have about h*(2h+1) linear equations with rational roots
+		estimatedCapacity := 2 * height * height
+		distances = make([]float64, 0, estimatedCapacity)
+		values = make([]float64, 0, estimatedCapacity)
+	}
+
+	// For each height, iterate through possible coefficient combinations
+	// where p != 0, q != 0, and both range from -H to H
+	for p := int64(-height); p <= int64(height); p++ {
+		// Skip if p == 0 (would result in division by zero)
+		if p == 0 {
+			continue
+		}
+
+		for q := int64(-height); q <= int64(height); q++ {
+			// Skip if q == 0 (would result in a trivial equation 0 = 0)
+			if q == 0 {
+				continue
+			}
+
+			// Calculate the root of the linear equation
+			root := calculateRationalRoot(p, q)
+
+			// Calculate distance to nearest integer
+			dist := distanceToNearestInteger(root)
+			sum.Add(sum, dist)
+			count++
+
+			if generatePDF {
+				// Store distance for PDF
+				distFloat, _ := dist.Float64()
+				distances = append(distances, distFloat)
+
+				// Store the actual rational value
+				rootFloat, _ := root.Float64()
+				values = append(values, rootFloat)
+			}
+		}
+	}
+
+	// Generate PDF image if requested
+	if generatePDF && len(distances) > 0 {
+		var err error
+		pdfDir := filepath.Join(imgDir, "rational")
+		imgPath, err = generatePDFImage(height, distances, values, pdfDir, "RATIONAL")
+		if err != nil {
+			fmt.Printf("Warning: failed to generate rational PDF image for height %d: %v\n", height, err)
+		}
+	}
+
+	return sum, count, distances, values, imgPath
+}
+
+// processQuadraticHeight calculates the sum of distances for quadratic algebraic numbers at a specific height.
+func processQuadraticHeight(height int, imgDir string, generatePDF bool) (sum *big.Float, count int, distances, values []float64, imgPath string) {
+	sum = new(big.Float).SetPrec(precision).SetInt64(0)
+	count = 0
+
+	// Store all distances and values for PDF generation
 	if generatePDF {
 		// Pre-allocate the slice with an estimated capacity
 		// Rough estimate: for height h, we have about h*(2h+1)*(2h) quadratics with real roots
@@ -164,7 +246,7 @@ func processHeight(height int, imgDir string, generatePDF bool) HeightResult {
 						// Store distance for PDF
 						distFloat, _ := dist.Float64()
 						distances = append(distances, distFloat)
-						
+
 						// Store the actual algebraic value
 						rootFloat, _ := root.Float64()
 						values = append(values, rootFloat)
@@ -174,30 +256,58 @@ func processHeight(height int, imgDir string, generatePDF bool) HeightResult {
 		}
 	}
 
-	// Calculate average
-	sumFloat, _ := sum.Float64()
-	average := 0.0
-	if count > 0 {
-		average = sumFloat / float64(count)
-	}
-
-	result := HeightResult{
-		Height:    height,
-		Sum:       sum,
-		Count:     count,
-		Average:   average,
-		Distances: distances,
-		Values:    values,
-	}
-
 	// Generate PDF image if requested
 	if generatePDF && len(distances) > 0 {
-		imgPath, err := generatePDFImage(height, distances, values, imgDir)
+		var err error
+		pdfDir := filepath.Join(imgDir, "quadratic")
+		imgPath, err = generatePDFImage(height, distances, values, pdfDir, "QUADRATIC")
 		if err != nil {
-			fmt.Printf("Warning: failed to generate PDF image for height %d: %v\n", height, err)
-		} else {
-			result.ImgPath = imgPath
+			fmt.Printf("Warning: failed to generate quadratic PDF image for height %d: %v\n", height, err)
 		}
+	}
+
+	return sum, count, distances, values, imgPath
+}
+
+// processHeight calculates the sum of distances for both rational and quadratic algebraic numbers.
+func processHeight(height int, imgDir string, generatePDF bool) HeightResult {
+	// Process rational height
+	rationalSum, rationalCount, rationalDistances, rationalValues, rationalImgPath :=
+		processRationalHeight(height, imgDir, generatePDF)
+
+	// Process quadratic height
+	quadraticSum, quadraticCount, quadraticDistances, quadraticValues, quadraticImgPath :=
+		processQuadraticHeight(height, imgDir, generatePDF)
+
+	// Calculate averages
+	rationalSumFloat, _ := rationalSum.Float64()
+	rationalAverage := 0.0
+	if rationalCount > 0 {
+		rationalAverage = rationalSumFloat / float64(rationalCount)
+	}
+
+	quadraticSumFloat, _ := quadraticSum.Float64()
+	quadraticAverage := 0.0
+	if quadraticCount > 0 {
+		quadraticAverage = quadraticSumFloat / float64(quadraticCount)
+	}
+
+	// Create result
+	result := HeightResult{
+		Height:            height,
+		Sum:               quadraticSum,       // Keep the main sum as quadratic for backward compatibility
+		Count:             quadraticCount,     // Keep the main count as quadratic for backward compatibility
+		Average:           quadraticAverage,   // Keep the main average as quadratic for backward compatibility
+		Distances:         quadraticDistances, // Keep the main distances as quadratic for backward compatibility
+		Values:            quadraticValues,    // Keep the main values as quadratic for backward compatibility
+		ImgPath:           quadraticImgPath,   // Keep the main imgPath as quadratic for backward compatibility
+		DegreeType:        "combined",
+		RationalSum:       rationalSum,
+		RationalCount:     rationalCount,
+		RationalAverage:   rationalAverage,
+		RationalDistances: rationalDistances,
+		RationalValues:    rationalValues,
+		RationalImgPath:   rationalImgPath,
 	}
 
 	return result
@@ -207,35 +317,35 @@ func processHeight(height int, imgDir string, generatePDF bool) HeightResult {
 func drawLine(img *image.RGBA, x0, y0, x1, y1 int, col color.RGBA) {
 	dx := abs(x1 - x0)
 	dy := abs(y1 - y0)
-	
+
 	var sx, sy int
 	if x0 < x1 {
 		sx = 1
 	} else {
 		sx = -1
 	}
-	
+
 	if y0 < y1 {
 		sy = 1
 	} else {
 		sy = -1
 	}
-	
+
 	err := dx - dy
-	
+
 	for {
 		img.Set(x0, y0, col)
-		
+
 		if x0 == x1 && y0 == y1 {
 			break
 		}
-		
+
 		e2 := 2 * err
 		if e2 > -dy {
 			err -= dy
 			x0 += sx
 		}
-		
+
 		if e2 < dx {
 			err += dx
 			y0 += sy
@@ -262,7 +372,7 @@ func mapToScreen(x, y, minX, maxX, minY, maxY float64, plotX, plotY, plotWidth, 
 // 1. The PDF of the algebraic values themselves
 // 2. The PDF of the distances to nearest integers
 // Returns the path to the generated image.
-func generatePDFImage(height int, distances, values []float64, outputDir string) (string, error) {
+func generatePDFImage(height int, distances, values []float64, outputDir string, degreeType string) (string, error) {
 	// Create output directory if it doesn't exist
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create output directory: %w", err)
@@ -274,15 +384,19 @@ func generatePDFImage(height int, distances, values []float64, outputDir string)
 
 	// Create a new RGBA image with double height to fit two plots
 	img := image.NewRGBA(image.Rect(0, 0, imageWidth, imageHeight*2))
-	
+
 	// Fill with white background
 	draw.Draw(img, img.Bounds(), image.NewUniform(bgColor), image.Point{}, draw.Src)
 
-	// Draw first plot (algebraic values PDF)
-	drawPDFPlot(img, values, 0, "ALGEBRAIC VALUES", height)
-	
+	// Use degree type in the title
+	valuesTitle := fmt.Sprintf("%s VALUES", degreeType)
+	distancesTitle := "DISTANCES TO NEAREST INTEGER"
+
+	// Draw first plot (values PDF)
+	drawPDFPlot(img, values, 0, valuesTitle, height)
+
 	// Draw second plot (distances PDF)
-	drawPDFPlot(img, distances, imageHeight, "DISTANCES TO NEAREST INTEGER", height)
+	drawPDFPlot(img, distances, imageHeight, distancesTitle, height)
 
 	// Create the output file
 	imgPath := filepath.Join(outputDir, fmt.Sprintf("pdf_height_%d.png", height))
@@ -304,7 +418,7 @@ func generatePDFImage(height int, distances, values []float64, outputDir string)
 func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string, height int) {
 	// Plot area
 	plotX := padding * 2
-	plotY := yOffset + padding * 2
+	plotY := yOffset + padding*2
 	plotWidth := imageWidth - 4*padding
 	plotHeight := imageHeight - 4*padding
 
@@ -315,71 +429,72 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 	drawLine(img, padding, yOffset+imageHeight-padding, padding, yOffset+padding, axisColor)
 
 	// Draw title (at the top) - make it thicker and more visible
-	titleY := yOffset + padding / 2
-	title := fmt.Sprintf("ALGEBRAIC QUADRATICS - HEIGHT %d - %s", height, plotTitle)
+	titleY := yOffset + padding/2
+	// Adjust title based on plot title (which now includes degree type)
+	title := fmt.Sprintf("HEIGHT %d - %s", height, plotTitle)
 	titleX := imageWidth / 2
 	drawText(img, title, titleX, titleY, axisColor)
-	
+
 	// Calculate min and max values for x-axis scaling
 	minValue, maxValue := data[0], data[len(data)-1]
-	
+
 	// When plotting distances, ensure max is at least 0.5 for consistency
 	if plotTitle == "DISTANCES TO NEAREST INTEGER" && maxValue < 0.5 {
 		maxValue = 0.5
 	}
-	
+
 	// Round the min and max values for better tick labels
 	minValue = math.Floor(minValue*10) / 10
 	maxValue = math.Ceil(maxValue*10) / 10
-	
+
 	// Ensure we have some range
 	if maxValue-minValue < 0.01 {
 		maxValue = minValue + 1.0
 	}
-	
+
 	// Draw count below the title
 	countStr := fmt.Sprintf("COUNT: %d", len(data))
-	drawText(img, countStr, titleX - 150, titleY + 20, axisColor)
-	
+	drawText(img, countStr, titleX-150, titleY+20, axisColor)
+
 	// Calculate average
 	var sumForAvg float64
 	for _, d := range data {
 		sumForAvg += d
 	}
 	avgValue := sumForAvg / float64(len(data))
-	
+
 	avgStr := fmt.Sprintf("AVERAGE: %.6f", avgValue)
-	drawText(img, avgStr, titleX + 50, titleY + 20, plot2Color)
+	drawText(img, avgStr, titleX+50, titleY+20, plot2Color)
 
 	// Draw grid
 	gridColor := color.RGBA{220, 220, 220, 255} // Light gray
-	
+
 	// Horizontal grid lines
 	for i := 0; i <= 10; i++ {
 		y := plotY + plotHeight - (plotHeight * i / 10)
 		drawLine(img, plotX, y, plotX+plotWidth, y, gridColor)
 	}
-	
+
 	// Vertical grid lines
 	for i := 0; i <= 10; i++ {
 		x := plotX + (plotWidth * i / 10)
 		drawLine(img, x, plotY, x, plotY+plotHeight, gridColor)
 	}
-	
+
 	// Draw axes (thicker than grid)
-	drawLine(img, plotX, plotY+plotHeight, plotX+plotWidth, plotY+plotHeight, axisColor)  // X-axis
-	drawLine(img, plotX, plotY, plotX, plotY+plotHeight, axisColor)  // Y-axis
+	drawLine(img, plotX, plotY+plotHeight, plotX+plotWidth, plotY+plotHeight, axisColor) // X-axis
+	drawLine(img, plotX, plotY, plotX, plotY+plotHeight, axisColor)                      // Y-axis
 
 	// X-axis label
 	drawText(img, plotTitle, plotX+plotWidth/2, plotY+plotHeight+30, axisColor)
-	
+
 	// X-axis tick labels
 	valueDelta := (maxValue - minValue) / 10.0
 	for i := 0; i <= 10; i++ {
 		x := plotX + (plotWidth * i / 10)
-		tickValue := fmt.Sprintf("%.2f", minValue + valueDelta*float64(i))
+		tickValue := fmt.Sprintf("%.2f", minValue+valueDelta*float64(i))
 		drawText(img, tickValue, x, plotY+plotHeight+15, axisColor)
-		
+
 		// Draw small tick marks
 		drawLine(img, x, plotY+plotHeight, x, plotY+plotHeight+5, axisColor)
 	}
@@ -389,9 +504,9 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 	yAxisLabel := "PROBABILITY DENSITY"
 	yLabelX := padding - 10
 	yLabelStartY := plotY + plotHeight/2 - len(yAxisLabel)*4
-	
+
 	for i, char := range yAxisLabel {
-		drawChar(img, char, yLabelX, yLabelStartY + i*10, axisColor, 1)
+		drawChar(img, char, yLabelX, yLabelStartY+i*10, axisColor, 1)
 	}
 
 	// Create PDF (histogram) from the data
@@ -403,11 +518,11 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 	if binCount > 100 {
 		binCount = 100 // Maximum number of bins
 	}
-	
+
 	// Create bins
 	bins := make([]int, binCount)
 	binWidth := (maxValue - minValue) / float64(binCount)
-	
+
 	// Fill bins
 	for _, value := range data {
 		binIndex := int((value - minValue) / binWidth)
@@ -415,7 +530,7 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 			bins[binIndex]++
 		}
 	}
-	
+
 	// Find maximum bin height for scaling
 	maxBinHeight := 0
 	for _, count := range bins {
@@ -423,7 +538,7 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 			maxBinHeight = count
 		}
 	}
-	
+
 	// Y-axis tick labels - for PDF, showing actual density values
 	// Determine the max density value (normalized by bin width for proper PDF)
 	maxDensity := 0.0
@@ -431,11 +546,11 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 		// For a proper PDF, normalize heights by total count and bin width
 		maxDensity = float64(maxBinHeight) / (float64(len(data)) * binWidth)
 	}
-	
+
 	if maxDensity == 0.0 {
 		maxDensity = 1.0 // Fallback if calculation fails
 	}
-	
+
 	// Now draw tick labels with actual density values
 	for i := 0; i <= 10; i++ {
 		y := plotY + plotHeight - (plotHeight * i / 10)
@@ -443,39 +558,39 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 		scaledValue := maxDensity * float64(i) / 10.0
 		tickValue := fmt.Sprintf("%.3f", scaledValue)
 		drawText(img, tickValue, plotX-40, y, axisColor)
-		
+
 		// Draw small tick marks
 		drawLine(img, plotX-5, y, plotX, y, axisColor)
 	}
-	
+
 	// Draw histogram bars - normalized for proper PDF
 	barWidth := float64(plotWidth) / float64(binCount)
 	for i, count := range bins {
 		if count == 0 {
 			continue
 		}
-		
+
 		// Calculate normalized bar height (density)
 		// For a proper PDF, each bar height should be:
 		// (count / total) / binWidth, so the area under the curve sums to 1.0
 		density := float64(count) / (float64(len(data)) * binWidth)
-		
+
 		// Scale to plot dimensions
 		barHeight := (density / maxDensity) * float64(plotHeight)
 		barX := plotX + int(float64(i)*barWidth)
 		barY := plotY + plotHeight - int(barHeight)
-		
+
 		// Draw the bar
 		for x := barX; x < barX+int(barWidth)-1; x++ {
 			drawLine(img, x, plotY+plotHeight, x, barY, plotColor)
 		}
-		
+
 		// Draw bar outline
 		drawLine(img, barX, plotY+plotHeight, barX, barY, axisColor)
 		drawLine(img, barX, barY, barX+int(barWidth)-1, barY, axisColor)
 		drawLine(img, barX+int(barWidth)-1, barY, barX+int(barWidth)-1, plotY+plotHeight, axisColor)
 	}
-	
+
 	// Draw a smooth curve through the tops of the bars (density estimate)
 	// First, calculate the midpoints of each bar top using normalized density values
 	points := make([][2]int, binCount)
@@ -485,18 +600,18 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 		if len(data) > 0 && binWidth > 0 {
 			density = float64(bins[i]) / (float64(len(data)) * binWidth)
 		}
-		
+
 		// Scale to plot dimensions
 		barHeight := 0.0
 		if maxDensity > 0 {
 			barHeight = (density / maxDensity) * float64(plotHeight)
 		}
-		
-		x := plotX + int(float64(i)*barWidth + barWidth/2)
+
+		x := plotX + int(float64(i)*barWidth+barWidth/2)
 		y := plotY + plotHeight - int(barHeight)
 		points[i] = [2]int{x, y}
 	}
-	
+
 	// Draw a smoothed line connecting the points (simple approach)
 	for i := 1; i < len(points); i++ {
 		if bins[i-1] > 0 || bins[i] > 0 {
@@ -510,12 +625,12 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 		minValue, maxValue, 0, 1,
 		plotX, plotY, plotWidth, plotHeight,
 	)
-	
+
 	// Draw dashed vertical line at the average
 	for y := plotY; y < plotY+plotHeight; y += 5 {
 		drawLine(img, avgX, y, avgX, y+3, plot2Color)
 	}
-	
+
 	// Label the average line
 	avgValueLabel := fmt.Sprintf("AVG = %.6f", avgValue)
 	drawText(img, avgValueLabel, avgX-50, plotY+plotHeight-20, plot2Color)
@@ -526,7 +641,7 @@ func drawText(img *image.RGBA, text string, x, y int, col color.RGBA) {
 	// Draw a more legible text with smaller sizing
 	scale := 1 // Smaller scale factor for text size
 	xPos := x - len(text)*3*scale
-	
+
 	// We'll draw each letter by using a simple 5x7 pixel grid for each character
 	for i, char := range text {
 		drawChar(img, char, xPos+i*6*scale, y, col, scale)
@@ -745,10 +860,10 @@ func createOutputFile(path string, maxHeight int) (*os.File, error) {
 	// Write header to file
 	timestamp := time.Now().Format(time.RFC3339)
 
-	fmt.Fprintf(f, "# Algebraic quadratics distance sum calculation\n")
+	fmt.Fprintf(f, "# Algebraic distance sum calculation (rational and quadratic)\n")
 	fmt.Fprintf(f, "# Timestamp: %s\n", timestamp)
 	fmt.Fprintf(f, "# Max height: %d\n", maxHeight)
-	fmt.Fprintf(f, "# Height,Sum,Count,Average,PDFImagePath\n")
+	fmt.Fprintf(f, "# Height,DegreeType,Sum,Count,Average,PDFImagePath\n")
 
 	return f, nil
 }
@@ -795,8 +910,9 @@ func main() {
 	}
 
 	fmt.Printf("Calculating sums for heights 1 to %d using %d workers\n", *maxHeight, workers)
+	fmt.Printf("Analyzing both rational and quadratic algebraic numbers\n")
 	if !*skipPDF {
-		fmt.Printf("PDF images will be saved to %s\n", *imgDir)
+		fmt.Printf("PDF images will be saved to %s/{rational,quadratic}\n", *imgDir)
 	}
 	startTime := time.Now()
 
@@ -844,25 +960,44 @@ func main() {
 
 	// Display results and write to file
 	for _, result := range resultList {
-		sumFloat, _ := result.Sum.Float64()
+		quadraticSumFloat, _ := result.Sum.Float64()
+		rationalSumFloat, _ := result.RationalSum.Float64()
 
-		// Display results
-		fmt.Printf("Height %d: Sum = %.6f, Count = %d, Average = %.6f",
-			result.Height, sumFloat, result.Count, result.Average)
+		// Display results for quadratic algebraic numbers
+		fmt.Printf("Height %d (Quadratic): Sum = %.6f, Count = %d, Average = %.6f",
+			result.Height, quadraticSumFloat, result.Count, result.Average)
 
 		if !*skipPDF && result.ImgPath != "" {
 			fmt.Printf(", PDF: %s", result.ImgPath)
 		}
 		fmt.Println()
 
+		// Display results for rational numbers
+		fmt.Printf("Height %d (Rational): Sum = %.6f, Count = %d, Average = %.6f",
+			result.Height, rationalSumFloat, result.RationalCount, result.RationalAverage)
+
+		if !*skipPDF && result.RationalImgPath != "" {
+			fmt.Printf(", PDF: %s", result.RationalImgPath)
+		}
+		fmt.Println()
+
 		// Write to file if specified
 		if f != nil {
-			imgPath := result.ImgPath
-			if imgPath == "" {
-				imgPath = "N/A"
+			// Quadratic results
+			quadImgPath := result.ImgPath
+			if quadImgPath == "" {
+				quadImgPath = "N/A"
 			}
-			fmt.Fprintf(f, "%d,%.15f,%d,%.15f,%s\n",
-				result.Height, sumFloat, result.Count, result.Average, imgPath)
+			fmt.Fprintf(f, "%d,quadratic,%.15f,%d,%.15f,%s\n",
+				result.Height, quadraticSumFloat, result.Count, result.Average, quadImgPath)
+
+			// Rational results
+			ratImgPath := result.RationalImgPath
+			if ratImgPath == "" {
+				ratImgPath = "N/A"
+			}
+			fmt.Fprintf(f, "%d,rational,%.15f,%d,%.15f,%s\n",
+				result.Height, rationalSumFloat, result.RationalCount, result.RationalAverage, ratImgPath)
 		}
 	}
 
