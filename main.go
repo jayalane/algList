@@ -36,8 +36,8 @@ const (
 	pointRadius    = 2
 	plotLineWidth  = 2
 
-	// Default output directory for CDF images
-	defaultImgDir = "cdf_images"
+	// Default output directory for PDF images
+	defaultImgDir = "pdf_images"
 )
 
 // Define colors (cannot be constants)
@@ -58,9 +58,9 @@ type HeightResult struct {
 	Sum        *big.Float
 	Count      int
 	Average    float64
-	Distances  []float64 // List of all distances for CDF generation
+	Distances  []float64 // List of all distances for PDF generation
 	Values     []float64 // List of all algebraic values (roots)
-	ImgPath    string    // Path to the generated CDF image
+	ImgPath    string    // Path to the generated PDF image
 }
 
 // calculateRoots computes the roots of a quadratic equation ax^2 + bx + c = 0.
@@ -122,14 +122,14 @@ func distanceToNearestInteger(x *big.Float) *big.Float {
 }
 
 // processHeight calculates the sum of distances for a specific height.
-func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
+func processHeight(height int, imgDir string, generatePDF bool) HeightResult {
 	sum := new(big.Float).SetPrec(precision).SetInt64(0)
 	count := 0
 
-	// Store all distances and values for CDF generation
+	// Store all distances and values for PDF generation
 	var distances []float64
 	var values []float64
-	if generateCDF {
+	if generatePDF {
 		// Pre-allocate the slice with an estimated capacity
 		// Rough estimate: for height h, we have about h*(2h+1)*(2h) quadratics with real roots
 		// Each quadratic has 2 roots, so roughly 4*h^3 distances
@@ -160,8 +160,8 @@ func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
 					sum.Add(sum, dist)
 					count++
 
-					if generateCDF {
-						// Store distance for CDF
+					if generatePDF {
+						// Store distance for PDF
 						distFloat, _ := dist.Float64()
 						distances = append(distances, distFloat)
 						
@@ -190,11 +190,11 @@ func processHeight(height int, imgDir string, generateCDF bool) HeightResult {
 		Values:    values,
 	}
 
-	// Generate CDF image if requested
-	if generateCDF && len(distances) > 0 {
-		imgPath, err := generateCDFImage(height, distances, values, imgDir)
+	// Generate PDF image if requested
+	if generatePDF && len(distances) > 0 {
+		imgPath, err := generatePDFImage(height, distances, values, imgDir)
 		if err != nil {
-			fmt.Printf("Warning: failed to generate CDF image for height %d: %v\n", height, err)
+			fmt.Printf("Warning: failed to generate PDF image for height %d: %v\n", height, err)
 		} else {
 			result.ImgPath = imgPath
 		}
@@ -258,17 +258,17 @@ func mapToScreen(x, y, minX, maxX, minY, maxY float64, plotX, plotY, plotWidth, 
 	return screenX, screenY
 }
 
-// generateCDFImage creates a PNG image showing two plots:
-// 1. The CDF of the algebraic values themselves
-// 2. The CDF of the distances to nearest integers
+// generatePDFImage creates a PNG image showing two probability density function plots:
+// 1. The PDF of the algebraic values themselves
+// 2. The PDF of the distances to nearest integers
 // Returns the path to the generated image.
-func generateCDFImage(height int, distances, values []float64, outputDir string) (string, error) {
+func generatePDFImage(height int, distances, values []float64, outputDir string) (string, error) {
 	// Create output directory if it doesn't exist
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// Sort distances and values for CDF
+	// Sort distances and values for PDF
 	sort.Float64s(distances)
 	sort.Float64s(values)
 
@@ -278,14 +278,14 @@ func generateCDFImage(height int, distances, values []float64, outputDir string)
 	// Fill with white background
 	draw.Draw(img, img.Bounds(), image.NewUniform(bgColor), image.Point{}, draw.Src)
 
-	// Draw first plot (algebraic values CDF)
-	drawCDFPlot(img, values, 0, "ALGEBRAIC VALUES", height)
+	// Draw first plot (algebraic values PDF)
+	drawPDFPlot(img, values, 0, "ALGEBRAIC VALUES", height)
 	
-	// Draw second plot (distances CDF)
-	drawCDFPlot(img, distances, imageHeight, "DISTANCES TO NEAREST INTEGER", height)
+	// Draw second plot (distances PDF)
+	drawPDFPlot(img, distances, imageHeight, "DISTANCES TO NEAREST INTEGER", height)
 
 	// Create the output file
-	imgPath := filepath.Join(outputDir, fmt.Sprintf("cdf_height_%d.png", height))
+	imgPath := filepath.Join(outputDir, fmt.Sprintf("pdf_height_%d.png", height))
 	outFile, err := os.Create(imgPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to create image file: %w", err)
@@ -300,8 +300,8 @@ func generateCDFImage(height int, distances, values []float64, outputDir string)
 	return imgPath, nil
 }
 
-// drawCDFPlot draws a single CDF plot at the specified yOffset
-func drawCDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string, height int) {
+// drawPDFPlot draws a single PDF (Probability Density Function) plot at the specified yOffset
+func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string, height int) {
 	// Plot area
 	plotX := padding * 2
 	plotY := yOffset + padding * 2
@@ -386,17 +386,18 @@ func drawCDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 
 	// Y-axis label
 	// We draw it vertically by drawing each letter individually
-	yAxisLabel := "CUMULATIVE PROBABILITY"
+	yAxisLabel := "PROBABILITY DENSITY"
 	yLabelX := padding - 10
-	yLabelStartY := plotY + plotHeight/2 - len(yAxisLabel)*6
+	yLabelStartY := plotY + plotHeight/2 - len(yAxisLabel)*4
 	
 	for i, char := range yAxisLabel {
-		drawChar(img, char, yLabelX, yLabelStartY + i*15, axisColor, 2)
+		drawChar(img, char, yLabelX, yLabelStartY + i*10, axisColor, 1)
 	}
 	
-	// Y-axis tick labels
+	// Y-axis tick labels - for PDF, we show relative frequency
 	for i := 0; i <= 10; i++ {
 		y := plotY + plotHeight - (plotHeight * i / 10)
+		// For PDFs, Y-axis represents relative frequency/density
 		tickValue := fmt.Sprintf("%.1f", float64(i)/10.0)
 		drawText(img, tickValue, plotX-30, y, axisColor)
 		
@@ -404,20 +405,78 @@ func drawCDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 		drawLine(img, plotX-5, y, plotX, y, axisColor)
 	}
 
-	// Draw CDF line
-	lastX, lastY := 0, 0
-	for i := 0; i < len(data); i++ {
-		x, y := mapToScreen(
-			data[i], float64(i)/float64(len(data)-1),
-			minValue, maxValue, 0, 1,
-			plotX, plotY, plotWidth, plotHeight,
-		)
-		
-		if i > 0 {
-			drawLine(img, lastX, lastY, x, y, plotColor)
+	// Create PDF (histogram) from the data
+	// Determine number of bins based on data size
+	binCount := int(math.Sqrt(float64(len(data))))
+	if binCount < 20 {
+		binCount = 20 // Minimum number of bins
+	}
+	if binCount > 100 {
+		binCount = 100 // Maximum number of bins
+	}
+	
+	// Create bins
+	bins := make([]int, binCount)
+	binWidth := (maxValue - minValue) / float64(binCount)
+	
+	// Fill bins
+	for _, value := range data {
+		binIndex := int((value - minValue) / binWidth)
+		if binIndex >= 0 && binIndex < binCount {
+			bins[binIndex]++
+		}
+	}
+	
+	// Find maximum bin height for scaling
+	maxBinHeight := 0
+	for _, count := range bins {
+		if count > maxBinHeight {
+			maxBinHeight = count
+		}
+	}
+	
+	// Draw histogram bars
+	barWidth := float64(plotWidth) / float64(binCount)
+	for i, count := range bins {
+		if count == 0 {
+			continue
 		}
 		
-		lastX, lastY = x, y
+		// Calculate bar coordinates
+		barHeight := float64(count) / float64(maxBinHeight) * float64(plotHeight)
+		barX := plotX + int(float64(i)*barWidth)
+		barY := plotY + plotHeight - int(barHeight)
+		
+		// Draw the bar
+		for x := barX; x < barX+int(barWidth)-1; x++ {
+			drawLine(img, x, plotY+plotHeight, x, barY, plotColor)
+		}
+		
+		// Draw bar outline
+		drawLine(img, barX, plotY+plotHeight, barX, barY, axisColor)
+		drawLine(img, barX, barY, barX+int(barWidth)-1, barY, axisColor)
+		drawLine(img, barX+int(barWidth)-1, barY, barX+int(barWidth)-1, plotY+plotHeight, axisColor)
+	}
+	
+	// Draw a smooth curve through the tops of the bars (density estimate)
+	// First, calculate the midpoints of each bar top
+	points := make([][2]int, binCount)
+	for i := range bins {
+		if maxBinHeight > 0 {
+			barHeight := float64(bins[i]) / float64(maxBinHeight) * float64(plotHeight)
+			x := plotX + int(float64(i)*barWidth + barWidth/2)
+			y := plotY + plotHeight - int(barHeight)
+			points[i] = [2]int{x, y}
+		} else {
+			points[i] = [2]int{plotX + int(float64(i)*barWidth + barWidth/2), plotY + plotHeight}
+		}
+	}
+	
+	// Draw a smoothed line connecting the points (simple approach)
+	for i := 1; i < len(points); i++ {
+		if bins[i-1] > 0 || bins[i] > 0 {
+			drawLine(img, points[i-1][0], points[i-1][1], points[i][0], points[i][1], plot2Color)
+		}
 	}
 
 	// Draw average line (vertical line at the average)
@@ -437,10 +496,10 @@ func drawCDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 	drawText(img, avgValueLabel, avgX-50, plotY+plotHeight-20, plot2Color)
 }
 
-// drawText draws text on an image (improved implementation)
+// drawText draws text on an image (improved implementation with smaller font)
 func drawText(img *image.RGBA, text string, x, y int, col color.RGBA) {
-	// Draw a more visible text by creating a small font using lines
-	scale := 2 // Scale factor for text size
+	// Draw a more legible text with smaller sizing
+	scale := 1 // Smaller scale factor for text size
 	xPos := x - len(text)*3*scale
 	
 	// We'll draw each letter by using a simple 5x7 pixel grid for each character
@@ -643,10 +702,10 @@ func drawChar(img *image.RGBA, char rune, x, y int, col color.RGBA, scale int) {
 }
 
 // worker processes heights from the jobs channel and sends results to the results channel.
-func worker(jobs <-chan int, results chan<- HeightResult, wg *sync.WaitGroup, imgDir string, generateCDF bool) {
+func worker(jobs <-chan int, results chan<- HeightResult, wg *sync.WaitGroup, imgDir string, generatePDF bool) {
 	defer wg.Done()
 	for height := range jobs {
-		result := processHeight(height, imgDir, generateCDF)
+		result := processHeight(height, imgDir, generatePDF)
 		results <- result
 	}
 }
@@ -664,7 +723,7 @@ func createOutputFile(path string, maxHeight int) (*os.File, error) {
 	fmt.Fprintf(f, "# Algebraic quadratics distance sum calculation\n")
 	fmt.Fprintf(f, "# Timestamp: %s\n", timestamp)
 	fmt.Fprintf(f, "# Max height: %d\n", maxHeight)
-	fmt.Fprintf(f, "# Height,Sum,Count,Average,CDFImagePath\n")
+	fmt.Fprintf(f, "# Height,Sum,Count,Average,PDFImagePath\n")
 
 	return f, nil
 }
@@ -674,8 +733,8 @@ func main() {
 	maxHeight := flag.Int("height", defaultHeight, "Maximum height to calculate")
 	outputFile := flag.String("output", "", "Output file for results (default is stdout only)")
 	numWorkers := flag.Int("workers", defaultWorkers, "Number of worker goroutines (default: number of CPU cores)")
-	imgDir := flag.String("imgdir", defaultImgDir, "Directory for CDF images")
-	skipCDF := flag.Bool("skip-cdf", false, "Skip CDF image generation")
+	imgDir := flag.String("imgdir", defaultImgDir, "Directory for PDF images")
+	skipPDF := flag.Bool("skip-pdf", false, "Skip PDF image generation")
 	flag.Parse()
 
 	// Validate input
@@ -702,17 +761,17 @@ func main() {
 		defer f.Close()
 	}
 
-	// Create image directory if generating CDFs
-	if !*skipCDF {
+	// Create image directory if generating PDFs
+	if !*skipPDF {
 		if err := os.MkdirAll(*imgDir, 0755); err != nil {
 			fmt.Printf("Warning: could not create image directory %s: %v\n", *imgDir, err)
-			*skipCDF = true
+			*skipPDF = true
 		}
 	}
 
 	fmt.Printf("Calculating sums for heights 1 to %d using %d workers\n", *maxHeight, workers)
-	if !*skipCDF {
-		fmt.Printf("CDF images will be saved to %s\n", *imgDir)
+	if !*skipPDF {
+		fmt.Printf("PDF images will be saved to %s\n", *imgDir)
 	}
 	startTime := time.Now()
 
@@ -724,7 +783,7 @@ func main() {
 	var wg sync.WaitGroup
 	for w := 1; w <= workers; w++ {
 		wg.Add(1)
-		go worker(jobs, results, &wg, *imgDir, !*skipCDF)
+		go worker(jobs, results, &wg, *imgDir, !*skipPDF)
 	}
 
 	// Send jobs to worker pool
@@ -766,8 +825,8 @@ func main() {
 		fmt.Printf("Height %d: Sum = %.6f, Count = %d, Average = %.6f",
 			result.Height, sumFloat, result.Count, result.Average)
 
-		if !*skipCDF && result.ImgPath != "" {
-			fmt.Printf(", CDF: %s", result.ImgPath)
+		if !*skipPDF && result.ImgPath != "" {
+			fmt.Printf(", PDF: %s", result.ImgPath)
 		}
 		fmt.Println()
 
