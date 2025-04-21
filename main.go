@@ -268,44 +268,88 @@ func generateCDFImage(height int, distances []float64, outputDir string) (string
 	draw.Draw(img, img.Bounds(), image.NewUniform(bgColor), image.Point{}, draw.Src)
 
 	// Plot area
-	plotX := padding
-	plotY := padding
-	plotWidth := imageWidth - 2*padding
-	plotHeight := imageHeight - 2*padding
+	plotX := padding * 2
+	plotY := padding * 2
+	plotWidth := imageWidth - 4*padding
+	plotHeight := imageHeight - 4*padding
 
-	// Draw title (at the top)
-	title := fmt.Sprintf("Algebraic Quadratics - Height %d (Count: %d)", height, len(distances))
-	drawText(img, title, imageWidth/2, padding/2, axisColor)
+	// Draw border around the entire plot
+	drawLine(img, padding, padding, imageWidth-padding, padding, axisColor)
+	drawLine(img, imageWidth-padding, padding, imageWidth-padding, imageHeight-padding, axisColor)
+	drawLine(img, imageWidth-padding, imageHeight-padding, padding, imageHeight-padding, axisColor)
+	drawLine(img, padding, imageHeight-padding, padding, padding, axisColor)
 
-	// Draw distribution (histogram)
-	numBins := 50
-	bins := make([]int, numBins)
-	maxBin := 0
-
-	for _, dist := range distances {
-		binIdx := int(dist / 0.5 * float64(numBins))
-		if binIdx >= numBins {
-			binIdx = numBins - 1
-		}
-		bins[binIdx]++
-		if bins[binIdx] > maxBin {
-			maxBin = bins[binIdx]
-		}
+	// Draw title (at the top) - make it thicker and more visible
+	titleY := padding / 2
+	title := fmt.Sprintf("ALGEBRAIC QUADRATICS - HEIGHT %d", height)
+	titleX := imageWidth / 2
+	drawText(img, title, titleX, titleY, axisColor)
+	
+	// Draw count and average below the title
+	countStr := fmt.Sprintf("COUNT: %d", len(distances))
+	drawText(img, countStr, titleX - 150, titleY + 20, axisColor)
+	
+	// Calculate average
+	var sumForAvg float64
+	for _, d := range distances {
+		sumForAvg += d
 	}
+	avgDist := sumForAvg / float64(len(distances))
+	
+	avgStr := fmt.Sprintf("AVERAGE: %.6f", avgDist)
+	drawText(img, avgStr, titleX + 50, titleY + 20, plot2Color)
 
-	// Draw axes
+	// Draw grid
+	gridColor := color.RGBA{220, 220, 220, 255} // Light gray
+	
+	// Horizontal grid lines
+	for i := 0; i <= 10; i++ {
+		y := plotY + plotHeight - (plotHeight * i / 10)
+		drawLine(img, plotX, y, plotX+plotWidth, y, gridColor)
+	}
+	
+	// Vertical grid lines
+	for i := 0; i <= 10; i++ {
+		x := plotX + (plotWidth * i / 10)
+		drawLine(img, x, plotY, x, plotY+plotHeight, gridColor)
+	}
+	
+	// Draw axes (thicker than grid)
 	drawLine(img, plotX, plotY+plotHeight, plotX+plotWidth, plotY+plotHeight, axisColor)  // X-axis
 	drawLine(img, plotX, plotY, plotX, plotY+plotHeight, axisColor)  // Y-axis
 
 	// X-axis label
-	drawText(img, "Distance to Nearest Integer", plotX+plotWidth/2, plotY+plotHeight+30, axisColor)
-	drawText(img, "0.0", plotX, plotY+plotHeight+15, axisColor)
-	drawText(img, "0.5", plotX+plotWidth, plotY+plotHeight+15, axisColor)
+	drawText(img, "DISTANCE TO NEAREST INTEGER", plotX+plotWidth/2, plotY+plotHeight+30, axisColor)
+	
+	// X-axis tick labels
+	for i := 0; i <= 10; i++ {
+		x := plotX + (plotWidth * i / 10)
+		tickValue := fmt.Sprintf("%.2f", float64(i)*0.05)
+		drawText(img, tickValue, x, plotY+plotHeight+15, axisColor)
+		
+		// Draw small tick marks
+		drawLine(img, x, plotY+plotHeight, x, plotY+plotHeight+5, axisColor)
+	}
 
 	// Y-axis label
-	drawText(img, "Cumulative Probability", plotX-35, plotY+plotHeight/2, axisColor)
-	drawText(img, "0.0", plotX-20, plotY+plotHeight, axisColor)
-	drawText(img, "1.0", plotX-20, plotY, axisColor)
+	// We draw it vertically by drawing each letter individually
+	yAxisLabel := "CUMULATIVE PROBABILITY"
+	yLabelX := padding - 10
+	yLabelStartY := plotY + plotHeight/2 - len(yAxisLabel)*6
+	
+	for i, char := range yAxisLabel {
+		drawChar(img, char, yLabelX, yLabelStartY + i*15, axisColor, 2)
+	}
+	
+	// Y-axis tick labels
+	for i := 0; i <= 10; i++ {
+		y := plotY + plotHeight - (plotHeight * i / 10)
+		tickValue := fmt.Sprintf("%.1f", float64(i)/10.0)
+		drawText(img, tickValue, plotX-30, y, axisColor)
+		
+		// Draw small tick marks
+		drawLine(img, plotX-5, y, plotX, y, axisColor)
+	}
 
 	// Draw CDF line
 	lastX, lastY := 0, 0
@@ -323,21 +367,21 @@ func generateCDFImage(height int, distances []float64, outputDir string) (string
 		lastX, lastY = x, y
 	}
 
-	// Draw average line
-	var sum float64
-	for _, d := range distances {
-		sum += d
-	}
-	avgDist := sum / float64(len(distances))
-	
+	// Draw average line (vertical line at the average)
 	avgX, _ := mapToScreen(
 		avgDist, 0,
 		0, 0.5, 0, 1,
 		plotX, plotY, plotWidth, plotHeight,
 	)
 	
-	drawLine(img, avgX, plotY, avgX, plotY+plotHeight, plot2Color)
-	drawText(img, fmt.Sprintf("Avg: %.6f", avgDist), avgX+5, plotY+20, plot2Color)
+	// Draw dashed vertical line at the average
+	for y := plotY; y < plotY+plotHeight; y += 5 {
+		drawLine(img, avgX, y, avgX, y+3, plot2Color)
+	}
+	
+	// Label the average line
+	avgValueLabel := fmt.Sprintf("AVG = %.6f", avgDist)
+	drawText(img, avgValueLabel, avgX-50, plotY+plotHeight-20, plot2Color)
 
 	// Create the output file
 	imgPath := filepath.Join(outputDir, fmt.Sprintf("cdf_height_%d.png", height))
@@ -355,22 +399,209 @@ func generateCDFImage(height int, distances []float64, outputDir string) (string
 	return imgPath, nil
 }
 
-// drawText draws text on an image (simple implementation)
+// drawText draws text on an image (improved implementation)
 func drawText(img *image.RGBA, text string, x, y int, col color.RGBA) {
-	// This is a simple implementation that just draws the basic
-	// outline of the text using points. In a real application,
-	// you would want to use a font rendering library.
+	// Draw a more visible text by creating a small font using lines
+	scale := 2 // Scale factor for text size
+	xPos := x - len(text)*3*scale
+	
+	// We'll draw each letter by using a simple 5x7 pixel grid for each character
 	for i, char := range text {
-		drawChar(img, char, x+i*7, y, col)
+		drawChar(img, char, xPos+i*6*scale, y, col, scale)
 	}
 }
 
-// drawChar draws a single character (very basic implementation)
-func drawChar(img *image.RGBA, char rune, x, y int, col color.RGBA) {
-	// This is a very basic implementation that just draws a pixel
-	// for each character. In a real application, you would want to
-	// use a proper font rendering library.
-	img.Set(x, y, col)
+// drawChar draws a single character using a simple bitmap approach
+func drawChar(img *image.RGBA, char rune, x, y int, col color.RGBA, scale int) {
+	// Draw a more visible character using simple line patterns
+	switch char {
+	case 'A':
+		drawLine(img, x, y+7*scale, x+2*scale, y, col)
+		drawLine(img, x+2*scale, y, x+4*scale, y+7*scale, col)
+		drawLine(img, x+scale, y+4*scale, x+3*scale, y+4*scale, col)
+	case 'B', '8':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+3*scale, col)
+		drawLine(img, x+3*scale, y+3*scale, x, y+3*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+		drawLine(img, x+3*scale, y+3*scale, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x, y+7*scale, col)
+	case 'C':
+		drawLine(img, x+3*scale, y, x, y, col)
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+	case 'D':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y, x+2*scale, y, col)
+		drawLine(img, x+2*scale, y, x+3*scale, y+1*scale, col)
+		drawLine(img, x+3*scale, y+1*scale, x+3*scale, y+6*scale, col)
+		drawLine(img, x+3*scale, y+6*scale, x+2*scale, y+7*scale, col)
+		drawLine(img, x+2*scale, y+7*scale, x, y+7*scale, col)
+	case 'E':
+		drawLine(img, x+3*scale, y, x, y, col)
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+3*scale, x+2*scale, y+3*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+	case 'F':
+		drawLine(img, x+3*scale, y, x, y, col)
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+3*scale, x+2*scale, y+3*scale, col)
+	case 'G':
+		drawLine(img, x+3*scale, y, x, y, col)
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x+3*scale, y+4*scale, col)
+		drawLine(img, x+3*scale, y+4*scale, x+2*scale, y+4*scale, col)
+	case 'H':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+	case 'I':
+		drawLine(img, x+scale, y, x+2*scale, y, col)
+		drawLine(img, x+1*scale, y, x+1*scale, y+7*scale, col)
+		drawLine(img, x+scale, y+7*scale, x+2*scale, y+7*scale, col)
+	case 'L':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+	case 'N':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+7*scale, col)
+	case 'O', '0':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x, y, col)
+	case 'P':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+3*scale, col)
+		drawLine(img, x+3*scale, y+3*scale, x, y+3*scale, col)
+	case 'Q':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+5*scale, col)
+		drawLine(img, x+3*scale, y+5*scale, x+4*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+5*scale, x, y+5*scale, col)
+		drawLine(img, x, y+5*scale, x, y, col)
+	case 'R':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+3*scale, col)
+		drawLine(img, x+3*scale, y+3*scale, x, y+3*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+7*scale, col)
+	case 'S', '5':
+		drawLine(img, x+3*scale, y, x, y, col)
+		drawLine(img, x, y, x, y+3*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+		drawLine(img, x+3*scale, y+3*scale, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x, y+7*scale, col)
+	case 'T':
+		drawLine(img, x, y, x+4*scale, y, col)
+		drawLine(img, x+2*scale, y, x+2*scale, y+7*scale, col)
+	case 'U':
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x+3*scale, y, col)
+	case 'V':
+		drawLine(img, x, y, x+2*scale, y+7*scale, col)
+		drawLine(img, x+2*scale, y+7*scale, x+4*scale, y, col)
+	case 'W':
+		drawLine(img, x, y, x+scale, y+7*scale, col)
+		drawLine(img, x+scale, y+7*scale, x+2*scale, y+4*scale, col)
+		drawLine(img, x+2*scale, y+4*scale, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x+4*scale, y, col)
+	case 'X':
+		drawLine(img, x, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y, x, y+7*scale, col)
+	case 'Y':
+		drawLine(img, x, y, x+1*scale, y+3*scale, col)
+		drawLine(img, x+1*scale, y+3*scale, x+1*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y, x+1*scale, y+3*scale, col)
+	case 'Z':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+	case '1':
+		drawLine(img, x+1*scale, y, x+1*scale, y+7*scale, col)
+		drawLine(img, x, y+1*scale, x+1*scale, y, col)
+	case '2':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+3*scale, col)
+		drawLine(img, x+3*scale, y+3*scale, x, y+3*scale, col)
+		drawLine(img, x, y+3*scale, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+	case '3':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x, y+7*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+	case '4':
+		drawLine(img, x, y, x, y+4*scale, col)
+		drawLine(img, x, y+4*scale, x+3*scale, y+4*scale, col)
+		drawLine(img, x+2*scale, y, x+2*scale, y+7*scale, col)
+	case '6':
+		drawLine(img, x+3*scale, y, x, y, col)
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x+3*scale, y+4*scale, col)
+		drawLine(img, x+3*scale, y+4*scale, x, y+4*scale, col)
+	case '7':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+1*scale, y+7*scale, col)
+	case '9':
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x, y, x, y+3*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+	case '-':
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+	case '.':
+		for dy := 0; dy < scale; dy++ {
+			for dx := 0; dx < scale; dx++ {
+				img.Set(x+dx, y+6*scale+dy, col)
+			}
+		}
+	case ':':
+		for dy := 0; dy < scale; dy++ {
+			for dx := 0; dx < scale; dx++ {
+				img.Set(x+dx, y+2*scale+dy, col)
+				img.Set(x+dx, y+5*scale+dy, col)
+			}
+		}
+	case '=':
+		drawLine(img, x, y+2*scale, x+3*scale, y+2*scale, col)
+		drawLine(img, x, y+4*scale, x+3*scale, y+4*scale, col)
+	case '+':
+		drawLine(img, x+1*scale, y+1*scale, x+1*scale, y+5*scale, col)
+		drawLine(img, x, y+3*scale, x+3*scale, y+3*scale, col)
+	case '(':
+		drawLine(img, x+2*scale, y, x, y+3*scale, col)
+		drawLine(img, x, y+3*scale, x+2*scale, y+7*scale, col)
+	case ')':
+		drawLine(img, x, y, x+2*scale, y+3*scale, col)
+		drawLine(img, x+2*scale, y+3*scale, x, y+7*scale, col)
+	case '[':
+		drawLine(img, x, y, x+2*scale, y, col)
+		drawLine(img, x, y, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+2*scale, y+7*scale, col)
+	case ']':
+		drawLine(img, x, y, x+2*scale, y, col)
+		drawLine(img, x+2*scale, y, x+2*scale, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x+2*scale, y+7*scale, col)
+	case '/':
+		drawLine(img, x+3*scale, y, x, y+7*scale, col)
+	case '\\':
+		drawLine(img, x, y, x+3*scale, y+7*scale, col)
+	case ' ':
+		// Space - do nothing
+	default:
+		// For any other character, draw a simple box
+		drawLine(img, x, y, x+3*scale, y, col)
+		drawLine(img, x+3*scale, y, x+3*scale, y+7*scale, col)
+		drawLine(img, x+3*scale, y+7*scale, x, y+7*scale, col)
+		drawLine(img, x, y+7*scale, x, y, col)
+	}
 }
 
 // worker processes heights from the jobs channel and sends results to the results channel.
