@@ -393,17 +393,6 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 	for i, char := range yAxisLabel {
 		drawChar(img, char, yLabelX, yLabelStartY + i*10, axisColor, 1)
 	}
-	
-	// Y-axis tick labels - for PDF, we show relative frequency
-	for i := 0; i <= 10; i++ {
-		y := plotY + plotHeight - (plotHeight * i / 10)
-		// For PDFs, Y-axis represents relative frequency/density
-		tickValue := fmt.Sprintf("%.1f", float64(i)/10.0)
-		drawText(img, tickValue, plotX-30, y, axisColor)
-		
-		// Draw small tick marks
-		drawLine(img, plotX-5, y, plotX, y, axisColor)
-	}
 
 	// Create PDF (histogram) from the data
 	// Determine number of bins based on data size
@@ -435,15 +424,44 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 		}
 	}
 	
-	// Draw histogram bars
+	// Y-axis tick labels - for PDF, showing actual density values
+	// Determine the max density value (normalized by bin width for proper PDF)
+	maxDensity := 0.0
+	if len(data) > 0 && binWidth > 0 {
+		// For a proper PDF, normalize heights by total count and bin width
+		maxDensity = float64(maxBinHeight) / (float64(len(data)) * binWidth)
+	}
+	
+	if maxDensity == 0.0 {
+		maxDensity = 1.0 // Fallback if calculation fails
+	}
+	
+	// Now draw tick labels with actual density values
+	for i := 0; i <= 10; i++ {
+		y := plotY + plotHeight - (plotHeight * i / 10)
+		// Scale from 0 to max density
+		scaledValue := maxDensity * float64(i) / 10.0
+		tickValue := fmt.Sprintf("%.3f", scaledValue)
+		drawText(img, tickValue, plotX-40, y, axisColor)
+		
+		// Draw small tick marks
+		drawLine(img, plotX-5, y, plotX, y, axisColor)
+	}
+	
+	// Draw histogram bars - normalized for proper PDF
 	barWidth := float64(plotWidth) / float64(binCount)
 	for i, count := range bins {
 		if count == 0 {
 			continue
 		}
 		
-		// Calculate bar coordinates
-		barHeight := float64(count) / float64(maxBinHeight) * float64(plotHeight)
+		// Calculate normalized bar height (density)
+		// For a proper PDF, each bar height should be:
+		// (count / total) / binWidth, so the area under the curve sums to 1.0
+		density := float64(count) / (float64(len(data)) * binWidth)
+		
+		// Scale to plot dimensions
+		barHeight := (density / maxDensity) * float64(plotHeight)
 		barX := plotX + int(float64(i)*barWidth)
 		barY := plotY + plotHeight - int(barHeight)
 		
@@ -459,17 +477,24 @@ func drawPDFPlot(img *image.RGBA, data []float64, yOffset int, plotTitle string,
 	}
 	
 	// Draw a smooth curve through the tops of the bars (density estimate)
-	// First, calculate the midpoints of each bar top
+	// First, calculate the midpoints of each bar top using normalized density values
 	points := make([][2]int, binCount)
 	for i := range bins {
-		if maxBinHeight > 0 {
-			barHeight := float64(bins[i]) / float64(maxBinHeight) * float64(plotHeight)
-			x := plotX + int(float64(i)*barWidth + barWidth/2)
-			y := plotY + plotHeight - int(barHeight)
-			points[i] = [2]int{x, y}
-		} else {
-			points[i] = [2]int{plotX + int(float64(i)*barWidth + barWidth/2), plotY + plotHeight}
+		// Calculate normalized density
+		density := 0.0
+		if len(data) > 0 && binWidth > 0 {
+			density = float64(bins[i]) / (float64(len(data)) * binWidth)
 		}
+		
+		// Scale to plot dimensions
+		barHeight := 0.0
+		if maxDensity > 0 {
+			barHeight = (density / maxDensity) * float64(plotHeight)
+		}
+		
+		x := plotX + int(float64(i)*barWidth + barWidth/2)
+		y := plotY + plotHeight - int(barHeight)
+		points[i] = [2]int{x, y}
 	}
 	
 	// Draw a smoothed line connecting the points (simple approach)
