@@ -30,6 +30,7 @@ type HeightResult struct {
 	Height                     int
 	Count                      int
 	Values                     []float64 // List of all algebraic values (roots)
+	DuplicateCount             int       // Count of duplicate roots (gap == 0)
 	SmallestGap                float64   // Smallest gap between adjacent algebraic numbers
 	MedianGap                  float64   // Median gap between adjacent algebraic numbers
 	LargestGap                 float64   // Largest gap between adjacent algebraic numbers
@@ -118,25 +119,29 @@ func calculateGapExponent(gap float64, height int) float64 {
 	return -math.Log(gap) / math.Log(float64(height))
 }
 
-// calculateGaps calculates the smallest, median, and largest gaps between sorted values
-func calculateGaps(values []float64) (smallest, median, largest float64) {
+// calculateGaps calculates the smallest, median, and largest gaps between sorted values,
+// and counts duplicate values (gaps of zero)
+func calculateGaps(values []float64) (smallest, median, largest float64, duplicateCount int) {
 	if len(values) < 2 {
-		return 0, 0, 0
+		return 0, 0, 0, 0
 	}
 
 	// Calculate gaps between adjacent values
 	gaps := make([]float64, len(values)-1)
 	for i := 0; i < len(values)-1; i++ {
 		gaps[i] = values[i+1] - values[i]
+		// Count duplicates (gap == 0)
+		if gaps[i] == 0 {
+			duplicateCount++
+		}
 	}
 
 	// Sort the gaps to find smallest, median, and largest
 	sort.Float64s(gaps)
 
-	for i:= 0; i<len(gaps); i++ {
+	for i := 0; i < len(gaps); i++ {
 		if gaps[i] != 0 {
-	            smallest = gaps[i]
-
+	        smallest = gaps[i]
 		    break
 		}
 	}
@@ -151,11 +156,11 @@ func calculateGaps(values []float64) (smallest, median, largest float64) {
 		median = gaps[len(gaps)/2]
 	}
 
-	return smallest, median, largest
+	return smallest, median, largest, duplicateCount
 }
 
 // processRationalHeight calculates the gaps for rational numbers at a specific height.
-func processRationalHeight(height int) (count int, values []float64, smallest, median, largest float64) {
+func processRationalHeight(height int) (count int, values []float64, smallest, median, largest float64, duplicateCount int) {
 	// Pre-allocate the slice with an estimated capacity
 	// Rough estimate: for height h, we have about h*(2h+1) linear equations with rational roots
 	estimatedCapacity := 2 * height * height
@@ -190,14 +195,14 @@ func processRationalHeight(height int) (count int, values []float64, smallest, m
 
 	// Calculate gaps between adjacent values
 	if len(values) >= 2 {
-		smallest, median, largest = calculateGaps(values)
+		smallest, median, largest, duplicateCount = calculateGaps(values)
 	}
 
-	return count, values, smallest, median, largest
+	return count, values, smallest, median, largest, duplicateCount
 }
 
 // processQuadraticHeight calculates the gaps for quadratic algebraic numbers at a specific height.
-func processQuadraticHeight(height int) (count int, values []float64, smallest, median, largest float64) {
+func processQuadraticHeight(height int) (count int, values []float64, smallest, median, largest float64, duplicateCount int) {
 	// Pre-allocate the slice with an estimated capacity
 	// Rough estimate: for height h, we have about h*(2h+1)*(2h) quadratics with real roots
 	// Each quadratic has 2 roots, so roughly 4*h^3 distances
@@ -235,17 +240,17 @@ func processQuadraticHeight(height int) (count int, values []float64, smallest, 
 
 	// Calculate gaps between adjacent values
 	if len(values) >= 2 {
-		smallest, median, largest = calculateGaps(values)
+		smallest, median, largest, duplicateCount = calculateGaps(values)
 	}
 
-	return count, values, smallest, median, largest
+	return count, values, smallest, median, largest, duplicateCount
 }
 
 // processHeight calculates the gaps for both rational and quadratic algebraic numbers.
 func processHeight(height int) HeightResult {
 
 	// Process quadratic height
-	quadraticCount, quadraticValues, quadraticSmallest, quadraticMedian, quadraticLargest := processQuadraticHeight(height)
+	quadraticCount, quadraticValues, quadraticSmallest, quadraticMedian, quadraticLargest, duplicateCount := processQuadraticHeight(height)
 
 	// Calculate exponents for quadratic gaps
 	quadraticSmallestExponent := calculateGapExponent(quadraticSmallest, height)
@@ -255,6 +260,7 @@ func processHeight(height int) HeightResult {
 		Height:                     height,
 		Count:                      quadraticCount,
 		Values:                     quadraticValues,
+		DuplicateCount:             duplicateCount,
 		SmallestGap:                quadraticSmallest,
 		MedianGap:                  quadraticMedian,
 		LargestGap:                 quadraticLargest,
@@ -278,7 +284,7 @@ func createOutputFile(path string, maxHeight int) (*os.File, error) {
 	fmt.Fprintf(f, "# Algebraic number gap calculation (rational and quadratic)\n")
 	fmt.Fprintf(f, "# Timestamp: %s\n", timestamp)
 	fmt.Fprintf(f, "# Max height: %d\n", maxHeight)
-	fmt.Fprintf(f, "# Height,DegreeType,Count,SmallestGap,MedianGap,LargestGap,SmallestGapExponent\n")
+	fmt.Fprintf(f, "# Height,DegreeType,Count,DuplicateCount,SmallestGap,MedianGap,LargestGap,SmallestGapExponent\n")
 
 	return f, nil
 }
@@ -314,8 +320,8 @@ func main() {
 
 	// Display results and write to file
 	// Display results for quadratic algebraic numbers
-	fmt.Printf("Height %d (Quadratic): Count = %d\n", result.Height, result.Count)
-	fmt.Printf("  Gaps: Smallest = %.9f (T = %.4f), Median = %.9f, Largest = %.9f\n",
+	fmt.Printf("Height %d (Quadratic): Count = %d, Duplicates = %d\n", result.Height, result.Count, result.DuplicateCount)
+	fmt.Printf("  Gaps: Smallest = %e (T = %.4f), Median = %e, Largest = %e\n",
 		result.SmallestGap, result.SmallestGapExponent, 
 		result.MedianGap, 
 		result.LargestGap)
@@ -323,8 +329,8 @@ func main() {
 	// Write to file if specified
 	if f != nil {
 		// Quadratic results
-		fmt.Fprintf(f, "%d,quadratic,%d,%.15f,%.15f,%.15f,%.15f,%.15f,%.15f\n",
-			result.Height, result.Count, 
+		fmt.Fprintf(f, "%d,quadratic,%d,%d,%.15f,%.15f,%.15f,%.15f\n",
+			result.Height, result.Count, result.DuplicateCount,
 			result.SmallestGap, result.MedianGap, result.LargestGap,
 			result.SmallestGapExponent)
 
