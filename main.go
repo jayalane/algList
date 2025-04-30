@@ -22,8 +22,13 @@ const (
 	defaultWorkers = 0 // 0 means use number of available CPUs
 )
 
-// ErrComplexRoots is returned when the quadratic has complex roots.
-var ErrComplexRoots = errors.New("complex roots not included in calculation")
+// Error types for root calculations
+var (
+	// ErrComplexRoots is returned when the quadratic has complex roots.
+	ErrComplexRoots = errors.New("complex roots not included in calculation")
+	// ErrNonMinimalPoly is returned when the polynomial coefficients have a common factor
+	ErrNonMinimalPoly = errors.New("non-minimal polynomial (coefficients have common factor)")
+)
 
 // PolynomialCoefficients stores the coefficients of a polynomial.
 type PolynomialCoefficients struct {
@@ -64,7 +69,12 @@ type HeightResult struct {
 }
 
 // calculateRationalRoot computes the root of a linear equation px + q = 0.
-func calculateRationalRoot(p, q int64) *AlgebraicValue {
+func calculateRationalRoot(p, q int64) (*AlgebraicValue, error) {
+	// Check if the polynomial is minimal (gcd(p, q) = 1)
+	if !isMinimalPolynomial(0, p, q) {
+		return nil, ErrNonMinimalPoly
+	}
+
 	// For px + q = 0, the root is -q/p
 	// Convert inputs to big.Float for 128-bit precision
 	pf := new(big.Float).SetPrec(precision).SetInt64(p)
@@ -84,11 +94,16 @@ func calculateRationalRoot(p, q int64) *AlgebraicValue {
 			B: p,    // Coefficient of x
 			C: q,    // Constant term
 		},
-	}
+	}, nil
 }
 
 // calculateRoots computes the roots of a quadratic equation ax^2 + bx + c = 0.
 func calculateRoots(a, b, c int64) ([]*AlgebraicValue, error) {
+	// Check if the polynomial is minimal (gcd(a, b, c) = 1)
+	if !isMinimalPolynomial(a, b, c) {
+		return nil, ErrNonMinimalPoly
+	}
+	
 	// Convert inputs to big.Float for 128-bit precision
 	af := new(big.Float).SetPrec(precision).SetInt64(a)
 	bf := new(big.Float).SetPrec(precision).SetInt64(b)
@@ -275,6 +290,9 @@ func processRationalHeight(height int) (count int, values []*AlgebraicValue, sma
 	estimatedCapacity := 2 * height * height
 	values = make([]*AlgebraicValue, 0, estimatedCapacity)
 
+	// Count for skipped non-minimal polynomials
+	skippedCount := 0
+
 	// For each height, iterate through possible coefficient combinations
 	// where p != 0, q != 0, and both range from -H to H
 	for p := int64(-height); p <= int64(height); p++ {
@@ -290,7 +308,11 @@ func processRationalHeight(height int) (count int, values []*AlgebraicValue, sma
 			}
 
 			// Calculate the root of the linear equation
-			root := calculateRationalRoot(p, q)
+			root, err := calculateRationalRoot(p, q)
+			if err == ErrNonMinimalPoly {
+				skippedCount++
+				continue
+			}
 
 			// Store the actual rational value with full precision
 			values = append(values, root)
@@ -320,6 +342,11 @@ func processRationalHeight(height int) (count int, values []*AlgebraicValue, sma
 		largestGap = emptyGap
 	}
 
+	// Print information about skipped non-minimal polynomials
+	if skippedCount > 0 {
+		fmt.Printf("Skipped %d non-minimal linear polynomials\n", skippedCount)
+	}
+
 	return count, values, smallestGap, medianGap, largestGap, duplicateCount
 }
 
@@ -330,6 +357,10 @@ func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, sm
 	// Each quadratic has 2 roots, so roughly 4*h^3 distances
 	estimatedCapacity := 4 * height * height * height
 	values = make([]*AlgebraicValue, 0, estimatedCapacity)
+
+	// Track statistics
+	complexRootsCount := 0
+	skippedCount := 0
 
 	// For each height, iterate through possible coefficient combinations
 	// where a > 0, c != 0, and b ranges from -H to H
@@ -343,8 +374,12 @@ func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, sm
 
 				// Calculate the roots of the quadratic
 				roots, err := calculateRoots(a, b, c)
-				if err != nil {
-					continue // Skip complex roots
+				if err == ErrComplexRoots {
+					complexRootsCount++
+					continue
+				} else if err == ErrNonMinimalPoly {
+					skippedCount++
+					continue
 				}
 
 				// Store the algebraic values with full precision
@@ -376,6 +411,14 @@ func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, sm
 		smallestGap = emptyGap
 		medianGap = emptyGap
 		largestGap = emptyGap
+	}
+
+	// Print information about skipped non-minimal polynomials and complex roots
+	if skippedCount > 0 {
+		fmt.Printf("Skipped %d non-minimal quadratic polynomials\n", skippedCount)
+	}
+	if complexRootsCount > 0 {
+		fmt.Printf("Skipped %d quadratics with complex roots\n", complexRootsCount)
 	}
 
 	return count, values, smallestGap, medianGap, largestGap, duplicateCount
@@ -418,8 +461,42 @@ func createOutputFile(path string, maxHeight int) (*os.File, error) {
 	fmt.Fprintf(f, "# Max height: %d\n", maxHeight)
 	fmt.Fprintf(f, "# Height,DegreeType,Count,DuplicateCount,SmallestGap,MedianGap,LargestGap,SmallestGapExponent\n")
 	fmt.Fprintf(f, "# For gaps with T > 3, polynomial coefficients are tracked and displayed\n")
+	fmt.Fprintf(f, "# Non-minimal polynomials (gcd(a,b,c) > 1) are skipped to avoid duplicate roots\n")
 
 	return f, nil
+}
+
+// gcd calculates the greatest common divisor of two integers
+func gcd(a, b int64) int64 {
+	a, b = abs(a), abs(b)
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+// gcd3 calculates the greatest common divisor of three integers
+func gcd3(a, b, c int64) int64 {
+	return gcd(gcd(a, b), c)
+}
+
+// abs returns the absolute value of an integer
+func abs(x int64) int64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// isMinimalPolynomial checks if a polynomial is in minimal form (gcd of coefficients is 1)
+func isMinimalPolynomial(a, b, c int64) bool {
+	// For linear polynomials (a = 0), check if gcd(b, c) = 1
+	if a == 0 {
+		return gcd(b, c) == 1
+	}
+	
+	// For quadratic polynomials, check if gcd(a, b, c) = 1
+	return gcd3(a, b, c) == 1
 }
 
 // formatPolynomial formats polynomial coefficients as a string
