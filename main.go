@@ -60,12 +60,14 @@ type HeightResult struct {
 	SmallestGap                Gap               // Smallest gap between adjacent algebraic numbers
 	MedianGap                  Gap               // Median gap between adjacent algebraic numbers
 	LargestGap                 Gap               // Largest gap between adjacent algebraic numbers
+	SignificantGaps            []Gap             // List of all gaps with T > 3
 	DegreeType                 string            // "rational" or "quadratic"
 	RationalCount              int               // Count for rational numbers
 	RationalValues             []*AlgebraicValue // List of all rational values
 	RationalSmallestGap        Gap               // Smallest gap between adjacent rational numbers
 	RationalMedianGap          Gap               // Median gap between adjacent rational numbers
 	RationalLargestGap         Gap               // Largest gap between adjacent rational numbers
+	RationalSignificantGaps    []Gap             // List of all rational gaps with T > 3
 }
 
 // calculateRationalRoot computes the root of a linear equation px + q = 0.
@@ -181,7 +183,8 @@ func calculateGapExponent(gap *big.Float, height int) float64 {
 
 // calculateGaps calculates the smallest, median, and largest gaps between sorted values,
 // and counts duplicate values (gaps of zero)
-func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap, largestGap Gap, duplicateCount int) {
+// Also returns a slice of all significant gaps (T > 3)
+func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap, largestGap Gap, significantGaps []Gap, duplicateCount int) {
 	if len(values) < 2 {
 		zeroFloat := new(big.Float).SetPrec(precision).SetInt64(0)
 		emptyGap := Gap{
@@ -190,7 +193,7 @@ func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap
 			RightValue:  nil,
 			GapExponent: 0,
 		}
-		return emptyGap, emptyGap, emptyGap, 0
+		return emptyGap, emptyGap, emptyGap, nil, 0
 	}
 
 	// Calculate gaps between adjacent values
@@ -202,6 +205,8 @@ func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap
 	}
 
 	gapsWithInfo := make([]gapWithInfo, len(values)-1)
+	significantGaps = make([]Gap, 0, 10) // Pre-allocate space for significant gaps
+	
 	for i := 0; i < len(values)-1; i++ {
 		gapValue := new(big.Float).SetPrec(precision)
 		gapValue.Sub(values[i+1].Value, values[i].Value)
@@ -214,6 +219,17 @@ func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap
 			leftIndex:   i,
 			rightIndex:  i + 1,
 			gapExponent: exponent,
+		}
+		
+		// Check if this is a significant gap (T > 3)
+		if exponent > 3 && gapValue.Sign() != 0 {
+			significantGap := Gap{
+				GapValue:    new(big.Float).Copy(gapValue),
+				LeftValue:   values[i],
+				RightValue:  values[i+1],
+				GapExponent: exponent,
+			}
+			significantGaps = append(significantGaps, significantGap)
 		}
 		
 		// Count duplicates (gap == 0)
@@ -280,11 +296,18 @@ func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap
 		GapExponent: medianGapWithInfo.gapExponent,
 	}
 
-	return smallestGap, medianGap, largestGap, duplicateCount
+	// Sort significant gaps by their exponent (T value) in descending order
+	if len(significantGaps) > 0 {
+		sort.Slice(significantGaps, func(i, j int) bool {
+			return significantGaps[i].GapExponent > significantGaps[j].GapExponent
+		})
+	}
+
+	return smallestGap, medianGap, largestGap, significantGaps, duplicateCount
 }
 
 // processRationalHeight calculates the gaps for rational numbers at a specific height.
-func processRationalHeight(height int) (count int, values []*AlgebraicValue, smallestGap, medianGap, largestGap Gap, duplicateCount int) {
+func processRationalHeight(height int) (count int, values []*AlgebraicValue, smallestGap, medianGap, largestGap Gap, significantGaps []Gap, duplicateCount int) {
 	// Pre-allocate the slice with an estimated capacity
 	// Rough estimate: for height h, we have about h*(2h+1) linear equations with rational roots
 	estimatedCapacity := 2 * height * height
@@ -327,7 +350,7 @@ func processRationalHeight(height int) (count int, values []*AlgebraicValue, sma
 
 	// Calculate gaps between adjacent values
 	if len(values) >= 2 {
-		smallestGap, medianGap, largestGap, duplicateCount = calculateGaps(values, height)
+		smallestGap, medianGap, largestGap, significantGaps, duplicateCount = calculateGaps(values, height)
 	} else {
 		// Initialize with zeros if no values
 		zeroFloat := new(big.Float).SetPrec(precision).SetInt64(0)
@@ -340,6 +363,7 @@ func processRationalHeight(height int) (count int, values []*AlgebraicValue, sma
 		smallestGap = emptyGap
 		medianGap = emptyGap
 		largestGap = emptyGap
+		significantGaps = nil
 	}
 
 	// Print information about skipped non-minimal polynomials
@@ -347,11 +371,11 @@ func processRationalHeight(height int) (count int, values []*AlgebraicValue, sma
 		fmt.Printf("Skipped %d non-minimal linear polynomials\n", skippedCount)
 	}
 
-	return count, values, smallestGap, medianGap, largestGap, duplicateCount
+	return count, values, smallestGap, medianGap, largestGap, significantGaps, duplicateCount
 }
 
 // processQuadraticHeight calculates the gaps for quadratic algebraic numbers at a specific height.
-func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, smallestGap, medianGap, largestGap Gap, duplicateCount int) {
+func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, smallestGap, medianGap, largestGap Gap, significantGaps []Gap, duplicateCount int) {
 	// Pre-allocate the slice with an estimated capacity
 	// Rough estimate: for height h, we have about h*(2h+1)*(2h) quadratics with real roots
 	// Each quadratic has 2 roots, so roughly 4*h^3 distances
@@ -398,7 +422,7 @@ func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, sm
 
 	// Calculate gaps between adjacent values
 	if len(values) >= 2 {
-		smallestGap, medianGap, largestGap, duplicateCount = calculateGaps(values, height)
+		smallestGap, medianGap, largestGap, significantGaps, duplicateCount = calculateGaps(values, height)
 	} else {
 		// Initialize with zeros if no values
 		zeroFloat := new(big.Float).SetPrec(precision).SetInt64(0)
@@ -411,6 +435,7 @@ func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, sm
 		smallestGap = emptyGap
 		medianGap = emptyGap
 		largestGap = emptyGap
+		significantGaps = nil
 	}
 
 	// Print information about skipped non-minimal polynomials and complex roots
@@ -421,14 +446,14 @@ func processQuadraticHeight(height int) (count int, values []*AlgebraicValue, sm
 		fmt.Printf("Skipped %d quadratics with complex roots\n", complexRootsCount)
 	}
 
-	return count, values, smallestGap, medianGap, largestGap, duplicateCount
+	return count, values, smallestGap, medianGap, largestGap, significantGaps, duplicateCount
 }
 
 // processHeight calculates the gaps for both rational and quadratic algebraic numbers.
 func processHeight(height int) HeightResult {
 
 	// Process quadratic height
-	quadraticCount, quadraticValues, quadraticSmallestGap, quadraticMedianGap, quadraticLargestGap, duplicateCount := processQuadraticHeight(height)
+	quadraticCount, quadraticValues, quadraticSmallestGap, quadraticMedianGap, quadraticLargestGap, significantGaps, duplicateCount := processQuadraticHeight(height)
 
 	// Create result
 	result := HeightResult{
@@ -439,6 +464,7 @@ func processHeight(height int) HeightResult {
 		SmallestGap:         quadraticSmallestGap,
 		MedianGap:           quadraticMedianGap,
 		LargestGap:          quadraticLargestGap,
+		SignificantGaps:     significantGaps,
 		DegreeType:          "quadratic",
 	}
 
@@ -511,7 +537,7 @@ func formatPolynomial(coef PolynomialCoefficients) string {
 }
 
 // displaySignificantGap shows detailed information about a gap with T > 3
-func displaySignificantGap(gap Gap, height int) {
+func displaySignificantGap(gap Gap) {
 	if gap.GapExponent <= 3 || gap.LeftValue == nil || gap.RightValue == nil {
 		return
 	}
@@ -526,6 +552,20 @@ func displaySignificantGap(gap Gap, height int) {
 	fmt.Printf("    Polynomial: %s\n", formatPolynomial(gap.LeftValue.Coefficients))
 	fmt.Printf("  Right value: %e\n", rightValue)
 	fmt.Printf("    Polynomial: %s\n", formatPolynomial(gap.RightValue.Coefficients))
+}
+
+// displayAllSignificantGaps shows all gaps with T > 3
+func displayAllSignificantGaps(gaps []Gap) {
+	if len(gaps) == 0 {
+		fmt.Println("\nNo significant gaps found (T > 3)")
+		return
+	}
+	
+	fmt.Printf("\nFound %d significant gaps (T > 3):\n", len(gaps))
+	for i, gap := range gaps {
+		fmt.Printf("\n[%d] ", i+1)
+		displaySignificantGap(gap)
+	}
 }
 
 func main() {
@@ -571,8 +611,8 @@ func main() {
 		medianFloat, 
 		largestFloat)
 	
-	// Display information about significant gaps (T > 3)
-	displaySignificantGap(result.SmallestGap, result.Height)
+	// Display information about all significant gaps (T > 3)
+	displayAllSignificantGaps(result.SignificantGaps)
 	
 	// Write to file if specified
 	if f != nil {
@@ -587,16 +627,23 @@ func main() {
 			smallestFloat, medianFloat, largestFloat,
 			result.SmallestGap.GapExponent)
 		
-		// Add significant gap details to the file
-		if result.SmallestGap.GapExponent > 3 && result.SmallestGap.LeftValue != nil && result.SmallestGap.RightValue != nil {
-			leftValue, _ := result.SmallestGap.LeftValue.Value.Float64()
-			rightValue, _ := result.SmallestGap.RightValue.Value.Float64()
+		// Add all significant gap details to the file
+		if len(result.SignificantGaps) > 0 {
+			fmt.Fprintf(f, "# Found %d significant gaps (T > 3)\n", len(result.SignificantGaps))
 			
-			fmt.Fprintf(f, "# Significant gap with T = %.4f\n", result.SmallestGap.GapExponent)
-			fmt.Fprintf(f, "# Left value: %.15e, Polynomial: %s\n", 
-				leftValue, formatPolynomial(result.SmallestGap.LeftValue.Coefficients))
-			fmt.Fprintf(f, "# Right value: %.15e, Polynomial: %s\n", 
-				rightValue, formatPolynomial(result.SmallestGap.RightValue.Coefficients))
+			for i, gap := range result.SignificantGaps {
+				gapValue, _ := gap.GapValue.Float64()
+				leftValue, _ := gap.LeftValue.Value.Float64()
+				rightValue, _ := gap.RightValue.Value.Float64()
+				
+				fmt.Fprintf(f, "# [%d] Significant gap with T = %.4f, Gap = %.15e\n", i+1, gap.GapExponent, gapValue)
+				fmt.Fprintf(f, "#     Left value: %.15e, Polynomial: %s\n", 
+					leftValue, formatPolynomial(gap.LeftValue.Coefficients))
+				fmt.Fprintf(f, "#     Right value: %.15e, Polynomial: %s\n", 
+					rightValue, formatPolynomial(gap.RightValue.Coefficients))
+			}
+		} else {
+			fmt.Fprintf(f, "# No significant gaps found (T > 3)\n")
 		}
 	}
 
