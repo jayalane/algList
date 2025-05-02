@@ -542,15 +542,11 @@ func displaySignificantGap(gap Gap) {
 		return
 	}
 	
-	gapValue, _ := gap.GapValue.Float64()
-	leftValue, _ := gap.LeftValue.Value.Float64()
-	rightValue, _ := gap.RightValue.Value.Float64()
-	
 	fmt.Printf("\nSignificant gap found with T = %.4f:\n", gap.GapExponent)
-	fmt.Printf("  Gap value: %e\n", gapValue)
-	fmt.Printf("  Left value: %e\n", leftValue)
+	fmt.Printf("  Gap value: %s\n", gap.GapValue.Text('g', 40))
+	fmt.Printf("  Left value: %s\n", gap.LeftValue.Value.Text('g', 40))
 	fmt.Printf("    Polynomial: %s\n", formatPolynomial(gap.LeftValue.Coefficients))
-	fmt.Printf("  Right value: %e\n", rightValue)
+	fmt.Printf("  Right value: %s\n", gap.RightValue.Value.Text('g', 40))
 	fmt.Printf("    Polynomial: %s\n", formatPolynomial(gap.RightValue.Coefficients))
 }
 
@@ -601,30 +597,25 @@ func main() {
 	// Display results for quadratic algebraic numbers
 	fmt.Printf("Height %d (Quadratic): Count = %d, Duplicates = %d\n", result.Height, result.Count, result.DuplicateCount)
 	
-	// Convert big.Float values to float64 for display
-	smallestFloat, _ := result.SmallestGap.GapValue.Float64()
-	medianFloat, _ := result.MedianGap.GapValue.Float64()
-	largestFloat, _ := result.LargestGap.GapValue.Float64()
-	
-	fmt.Printf("  Gaps: Smallest = %e (T = %.4f), Median = %e, Largest = %e\n",
-		smallestFloat, result.SmallestGap.GapExponent, 
-		medianFloat, 
-		largestFloat)
+	fmt.Printf("  Gaps: Smallest = %s (T = %.4f), Median = %s, Largest = %s\n",
+		result.SmallestGap.GapValue.Text('g', 40), result.SmallestGap.GapExponent, 
+		result.MedianGap.GapValue.Text('g', 40), 
+		result.LargestGap.GapValue.Text('g', 40))
 	
 	// Display information about all significant gaps (T > 3)
 	displayAllSignificantGaps(result.SignificantGaps)
 	
 	// Write to file if specified
 	if f != nil {
-		// Convert big.Float values to float64 for file output
-		smallestFloat, _ := result.SmallestGap.GapValue.Float64()
-		medianFloat, _ := result.MedianGap.GapValue.Float64()
-		largestFloat, _ := result.LargestGap.GapValue.Float64()
+		// Use full precision with Text('g', 40) method instead of Float64()
+		smallestGapText := result.SmallestGap.GapValue.Text('g', 40)
+		medianGapText := result.MedianGap.GapValue.Text('g', 40)
+		largestGapText := result.LargestGap.GapValue.Text('g', 40)
 		
 		// Quadratic results
-		fmt.Fprintf(f, "%d,quadratic,%d,%d,%.15e,%.15e,%.15e,%.15f\n",
+		fmt.Fprintf(f, "%d,quadratic,%d,%d,%s,%s,%s,%.15f\n",
 			result.Height, result.Count, result.DuplicateCount,
-			smallestFloat, medianFloat, largestFloat,
+			smallestGapText, medianGapText, largestGapText,
 			result.SmallestGap.GapExponent)
 		
 		// Add all significant gap details to the file
@@ -632,15 +623,15 @@ func main() {
 			fmt.Fprintf(f, "# Found %d significant gaps (T > 3)\n", len(result.SignificantGaps))
 			
 			for i, gap := range result.SignificantGaps {
-				gapValue, _ := gap.GapValue.Float64()
-				leftValue, _ := gap.LeftValue.Value.Float64()
-				rightValue, _ := gap.RightValue.Value.Float64()
+				gapValueText := gap.GapValue.Text('g', 40)
+				leftValueText := gap.LeftValue.Value.Text('g', 40)
+				rightValueText := gap.RightValue.Value.Text('g', 40)
 				
-				fmt.Fprintf(f, "# [%d] Significant gap with T = %.4f, Gap = %.15e\n", i+1, gap.GapExponent, gapValue)
-				fmt.Fprintf(f, "#     Left value: %.15e, Polynomial: %s\n", 
-					leftValue, formatPolynomial(gap.LeftValue.Coefficients))
-				fmt.Fprintf(f, "#     Right value: %.15e, Polynomial: %s\n", 
-					rightValue, formatPolynomial(gap.RightValue.Coefficients))
+				fmt.Fprintf(f, "# [%d] Significant gap with T = %.4f, Gap = %s\n", i+1, gap.GapExponent, gapValueText)
+				fmt.Fprintf(f, "#     Left value: %s, Polynomial: %s\n", 
+					leftValueText, formatPolynomial(gap.LeftValue.Coefficients))
+				fmt.Fprintf(f, "#     Right value: %s, Polynomial: %s\n", 
+					rightValueText, formatPolynomial(gap.RightValue.Coefficients))
 			}
 		} else {
 			fmt.Fprintf(f, "# No significant gaps found (T > 3)\n")
