@@ -173,7 +173,7 @@ func calculateGaps(values []*AlgebraicValue, height int) (smallestGap, medianGap
 	gapsWithInfo := make([]gapWithInfo, len(values)-1)
 	significantGaps = make([]Gap, 0)
 
-	for i := range values {
+	for i := range len(values) - 1 {
 		gapValue := new(big.Float).SetPrec(precision)
 		gapValue.Sub(values[i+1].Value, values[i].Value)
 
